@@ -312,14 +312,15 @@ const faixaPatrocinadores = () => patrocinadores().length ? `<section class="pat
       : !x.exemplo ? `<div class="patro-card">${dentro}</div>`
       : `<button type="button" class="patro-card" data-patro="${i}" aria-label="${esc(rotulo)}">${dentro}</button>`;
   }).join('')}</div></section>` : '';
-// Primeira tela da v2: a pergunta, os serviços e quem faz, com nota e preço. Stories, ofertas, agenda, publicidade e feed vêm depois.
+// Primeira tela da v2: a pergunta, os serviços e quem faz, com nota e preço. O feed vem logo depois, na mesma tela, com os stories no alto dele.
 const inicioProcura = () => `<section class="procura" aria-labelledby="t-procura"><h1 id="t-procura">Do que você precisa?</h1>
   <div class="feed-busca"><a class="campo-busca" href="#servicos?buscar=1">${ic('search')}<span>Ex.: unha, chuveiro</span></a></div>
   <nav class="servicos-ja" aria-label="Serviços">${atalhosDe(COMECAR_POR).map(([c, nome, icone, termo]) =>
     `<a href="#servicos?busca=${encodeURIComponent(termo)}"><span class="cat-ic" style="--h:${cat(c).matiz}">${ic(icone)}</span>${nome}</a>`).join('')}<a href="#servicos"><span class="cat-ic servicos-todos">${ic('layout-grid')}</span>Todos</a></nav></section>`;
+// Três pessoas, para o título do feed ficar a uma rolagem curta no celular.
 function inicioGente() {
-  const todos = sugerir(profs().filter(p => p.id !== U?.id), BAIRROS, { bairro: meuBairro() }), ps = [...todos.filter(p => p.cat === COMECAR_POR), ...todos.filter(p => p.cat !== COMECAR_POR)].slice(0, 4);
-  return `<section class="gente" aria-labelledby="t-gente"><h2 id="t-gente">Profissionais em Uberlândia</h2>${ps.length ? `<ul class="lista-profs">${ps.map(linhaProf).join('')}</ul><a class="btn btn-texto btn-grande" href="#servicos">Ver todos os serviços</a>`
+  const todos = sugerir(profs().filter(p => p.id !== U?.id), BAIRROS, { bairro: meuBairro() }), ps = [...todos.filter(p => p.cat === COMECAR_POR), ...todos.filter(p => p.cat !== COMECAR_POR)].slice(0, 3);
+  return `<section class="gente" aria-labelledby="t-gente"><h2 id="t-gente">Profissionais em Uberlândia</h2>${ps.length ? `<ul class="lista-profs">${ps.map(linhaProf).join('')}</ul>`
     : D.pronto ? `<p class="vazio">Ainda não tem profissional cadastrado aqui.</p>${convite('Você presta serviço?')}` : '<p class="vazio gente-espera">Carregando…</p>'}</section>`;
 }
 // Onde não há quem faça, a porta para quem faz: criar a conta ou mudar o modo, que já moram no Perfil.
@@ -330,13 +331,14 @@ function telaFeed() {
     <div class="puxar" aria-hidden="true">${ic('rotate-ccw')}</div>
     ${inicioProcura()}
     ${inicioGente()}
-    ${faixaStories()}
+    <section class="feed" aria-labelledby="t-feed"><div class="feed-cabeca"><h2 id="t-feed">Feed de Serviços</h2><span class="tendencia" role="img" aria-label="Em alta">${ic('trending-up')}</span></div>
+      ${faixaStories()}
+      ${!D.listas.has('feed') ? '<p class="vazio">Carregando…</p>' : posts.length ? postCard(posts[0])
+        : vazio('image', 'Ainda não há publicações. Os profissionais assinantes mostram o trabalho aqui.', '<a class="btn" href="#servicos">Procurar profissional</a>')}
     <div class="atalhos"><a class="atalho atalho-ofertas" href="#ofertas">${ic('tag', 'atalho-ic')}<span><strong>Ofertas</strong><small>Descontos especiais</small></span>${ic('chevron-right', 'atalho-seta')}</a>
       <a class="atalho atalho-agenda" href="#agenda">${ic('calendar-days', 'atalho-ic')}<span><strong>Agenda</strong><small>Seus agendamentos</small></span>${ic('chevron-right', 'atalho-seta')}</a></div>
     ${faixaPatrocinadores()}
-    <section class="feed" aria-labelledby="t-feed"><div class="feed-cabeca"><h2 id="t-feed">Feed de Serviços</h2><span class="tendencia" role="img" aria-label="Em alta">${ic('trending-up')}</span></div>
-      ${!D.listas.has('feed') ? '<p class="vazio">Carregando…</p>' : posts.length ? posts.map(postCard).join('') + (botaoMais('feed') || '<p class="fim-feed">Você já viu tudo por aqui.</p>')
-        : vazio('image', 'Ainda não há publicações. Os profissionais assinantes mostram o trabalho aqui.', '<a class="btn" href="#servicos">Procurar profissional</a>')}</section>`;
+      ${posts.length ? posts.slice(1).map(postCard).join('') + (botaoMais('feed') || '<p class="fim-feed">Você já viu tudo por aqui.</p>') : ''}</section>`;
 }
 
 // ---------- stories de 24 horas (itens 31 e 32) ----------
@@ -623,11 +625,12 @@ function buscar(txt) {
   const profissao = l => `<li><a href="#servicos/${l.cat.id}"><span class="cat-ic" style="--h:${l.cat.matiz}">${ic(l.cat.icone)}</span><span>${esc(l.nome)} <small>${esc(l.cat.nome)}</small></span></a></li>`;
   const gente = lista => lista.map(p => ({ ...p, km: distanciaKm(BAIRROS, meuBairro(), p.bairro) })).map(p => `<li><a href="#prof/${p.id}">${retrato(p, 48)}<span>${esc(p.nome)} ${selo(p)} <small>${esc(p.oficio)}</small><small class="res-meta">${estrela(p)}${p.aPartir ? `<span>a partir de <b>${reais(p.aPartir)}</b></span>` : '<span>pergunte o preço</span>'}${ondeFica(p)}</small></span></a></li>`).join(''), recado = x => `<li class="vazio" role="status">${x}</li>`;
   const existe = ['certo', 'parte'].includes(r.nivel), nada = !r.gente.length && !existe;
-  const area = r.gente.length || !existe || !pronto ? [] : sugerir(profs().filter(p => r.linhas.some(l => l.cat.id === p.cat)), BAIRROS, { bairro: meuBairro() }).slice(0, 4);
+  const achou = new Set(r.gente.map(p => p.id)), area = !existe || !pronto ? [] : sugerir(profs().filter(p => !achou.has(p.id) && r.linhas.some(l => l.cat.id === p.cat)), BAIRROS, { bairro: meuBairro() }).slice(0, 4);
   $('.lista-cats')?.toggleAttribute('hidden', !(pronto && !r.gente.length && !area.length)); // ninguém para mostrar: a lista de serviços volta embaixo
   out.innerHTML = `<ul class="lista-resultados">${gente(r.gente.slice(0, 30))}${existe ? r.linhas.slice(0, r.gente.length ? 3 : 6).map(profissao).join('') : ''}${
     r.gente.length ? '' : !pronto ? recado('Procurando…') : existe ? recado(`Ninguém daqui faz isso ainda. ${area.length ? 'Da mesma área:' : 'Veja os outros serviços:'}`) + gente(area) + (convite() && `<li>${convite()}</li>`)
-      : recado(`Não achei “${esc(t)}”. ${r.linhas.length ? 'O mais perto que tem:' : 'Veja o que já tem no app:'}`) + r.linhas.slice(0, 6).map(profissao).join('')}</ul>`;
+      : recado(`Não achei “${esc(t)}”. ${r.linhas.length ? 'O mais perto que tem:' : 'Veja o que já tem no app:'}`) + r.linhas.slice(0, 6).map(profissao).join('')}</ul>${
+    r.gente.length && area.length ? `<section class="da-area" aria-labelledby="t-area"><h2 id="t-area">Da mesma área</h2><ul class="lista-resultados">${gente(area)}</ul></section>` : ''}`; // achou quem procurava: o que mais aquela casa pode precisar
 }
 
 // ---------- perfil (do profissional e o seu), no desenho do Figma dela ----------

@@ -1011,16 +1011,17 @@ body[data-tela="story"] .menu { display: none; }
 .servicos-ja .cat-ic { width: 50px; height: 50px; border-radius: var(--radius-md); }
 .servicos-todos { background: var(--color-brand-soft-2); color: var(--color-brand); }
 @media (max-width: 359px) { .servicos-ja a { font-size: 12px; } }
-.gente { padding: var(--space-md) var(--space-md) var(--space-2xs); }
+.gente { padding: var(--space-md); }
 .gente h2 { margin-bottom: var(--space-sm); font-size: var(--text-lg); }
 .gente .lista-profs { gap: var(--space-xs); }
 .gente .lista-profs a { padding: var(--space-sm); }
 .lista-profs .prof-preco { color: var(--color-ink-2); }
 @media (max-width: 379px) { .lista-profs a { flex-wrap: nowrap; } .lista-profs .prof-preco { flex-direction: column; gap: 0; align-items: flex-end; margin-left: 0; } }
 @media (max-width: 359px) { .lista-profs a { flex-wrap: wrap; } .lista-profs .prof-info { flex-basis: calc(100% - 56px - var(--space-sm)); } .lista-profs .prof-preco { flex-direction: row; gap: 6px; align-items: baseline; margin-left: calc(56px + var(--space-sm)); } }
-.gente-espera { min-height: 30rem; }
+.gente-espera { min-height: 21rem; }
 .convite { padding: var(--space-2xs) 0; color: var(--color-ink-2); }
 .convite a { display: inline-flex; align-items: center; min-height: 44px; color: var(--color-brand); font-weight: 700; }
+.da-area h2 { padding: var(--space-md) var(--space-md) var(--space-2xs); font-size: var(--text-lg); }
 .lista-resultados .convite { padding: var(--space-xs) var(--space-md); }
 .lista-resultados .convite a { padding: 0; }
 .lista-resultados .res-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-sm); color: var(--color-ink-2); }
