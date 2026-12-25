@@ -212,6 +212,7 @@ body:not([data-puxar="puxe"], [data-puxar="solte"]) .puxar { transition: height 
 .so-voce a { font-weight: 700; }
 .post-midia { position: relative; display: block; background: var(--color-paper-2); }
 .post-midia img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; }
+.post-midia .foto-inteira { object-fit: contain; }
 /* gestos na foto (js/gestos.js): dois toques curtem, dois dedos ampliam por cima de tudo e a foto volta ao soltar */
 .post-foto { touch-action: pan-y; cursor: pointer; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .post-foto .reel-sinal { top: 50%; }
@@ -799,7 +800,7 @@ body[data-tela="reels"] .menu { display: none; }
 @media (hover: hover) and (pointer: fine) { .carrossel-bt { display: grid; } }
 .previas { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-xs); margin: 0 0 var(--space-sm); padding: 0; }
 .previas li { position: relative; }
-.previas img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius-sm); }
+.previas img { width: 100%; aspect-ratio: 1; object-fit: contain; background: var(--color-paper-2); border-radius: var(--radius-sm); }
 .previas .carrossel-conta { top: auto; right: auto; left: 6px; bottom: 6px; }
 .previa-tirar { position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 44px; height: 44px; border: 0; background: radial-gradient(circle, oklch(15% 0.02 262 / 0.75) 14px, transparent 15px); color: var(--color-brand-ink); }
 .previa-tirar .ic { width: 18px; height: 18px; }
@@ -953,13 +954,11 @@ body[data-tela="story"] .menu { display: none; }
 .notif-lembrete { background: var(--color-brand-soft-2); color: var(--color-brand); }
 
 /* ---------- pedidos da parceira, 24/12 à tarde: cortar a foto, story no perfil, quem viu ---------- */
-/* O quadro tem a forma em que a foto aparece depois: story em pé, publicação quadrada, capa deitada, foto de perfil redonda. */
+/* Na capa e na foto de perfil, o quadro tem a forma em que a foto aparece depois. Story e publicação têm corte livre (corte-livre.css). */
 .corte-palco { display: grid; justify-items: center; }
 .corte { position: relative; width: 100%; aspect-ratio: 1; max-height: 50dvh; overflow: hidden; border-radius: var(--radius-md); background: var(--color-paper-2); touch-action: none; cursor: grab; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .corte:active { cursor: grabbing; }
 .corte img { position: absolute; top: 50%; left: 50%; max-width: none; transform: translate(-50%, -50%); pointer-events: none; }
-.corte-story .corte { width: auto; height: min(50dvh, 90dvh - 18rem); min-height: 180px; max-height: none; aspect-ratio: 9 / 16; background: var(--color-noite); }
-.corte-post .corte { width: min(100%, 50dvh, 90dvh - 15rem); }
 .corte-foto .corte { width: min(70%, 40dvh); border-radius: 50%; }
 .corte-capa .corte { aspect-ratio: 375 / 170; border-radius: var(--radius-md) var(--radius-md) 0 0; }
 /* embaixo da capa, a foto e o nome no lugar em que o perfil mostra */
@@ -1001,24 +1000,43 @@ body[data-tela="story"] .menu { display: none; }
 .vistas-curtiu .ic { width: 22px; height: 22px; }
 
 /* ---------- v2: a primeira tela responde a quem precisa de um serviço ---------- */
-.procura { background: var(--color-card); padding-top: var(--space-md); }
+[data-tela="feed"] .topo { min-height: 56px; padding-block: var(--space-2xs); }
+.procura { background: var(--color-card); padding-top: var(--space-sm); }
 .procura h1 { padding: 0 var(--space-md); font-size: var(--text-xl); font-weight: 800; }
-.procura .campo-busca { min-height: 52px; color: var(--color-ink-2); }
+.procura .feed-busca { padding-block: var(--space-2xs) var(--space-2xs); }
+.procura .campo-busca { min-height: 46px; color: var(--color-ink-2); }
 .procura .campo-busca .ic { color: var(--color-brand); }
-.servicos-ja { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2xs) 0; padding: 0 var(--space-xs) var(--space-md); }
-.servicos-ja a { display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0; padding: var(--space-xs) 0; border-radius: var(--radius-sm); font-size: 13px; font-weight: 600; line-height: 1.2; color: var(--color-ink-2); text-align: center; text-decoration: none; }
+.servicos-ja { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0 var(--space-xs) var(--space-2xs); }
+.servicos-ja a { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; padding: var(--space-2xs) 0; border-radius: var(--radius-sm); font-size: 13px; font-weight: 600; line-height: 1.2; color: var(--color-ink-2); text-align: center; text-decoration: none; }
 .servicos-ja a:hover { background: var(--color-paper); }
-.servicos-ja .cat-ic { width: 50px; height: 50px; border-radius: var(--radius-md); }
+.servicos-ja .cat-ic { width: 42px; height: 42px; border-radius: var(--radius-md); }
 .servicos-todos { background: var(--color-brand-soft-2); color: var(--color-brand); }
 @media (max-width: 359px) { .servicos-ja a { font-size: 12px; } }
-.gente { padding: var(--space-md); }
-.gente h2 { margin-bottom: var(--space-sm); font-size: var(--text-lg); }
-.gente .lista-profs { gap: var(--space-xs); }
-.gente .lista-profs a { padding: var(--space-sm); }
+.gente { padding: var(--space-xs) var(--space-md) var(--space-2xs); }
+.gente h2 { font-size: var(--text-lg); }
+/* a borda do próximo cartão fica à vista: é o sinal de que a fila continua */
+.fila-profs { flex-direction: row; gap: var(--space-xs); margin: 0 calc(-1 * var(--space-md)); padding: var(--space-2xs) var(--space-md); overflow-x: auto; overscroll-behavior-x: contain; scroll-padding-inline: var(--space-md); scrollbar-width: none; }
+.fila-profs::-webkit-scrollbar { display: none; }
+.fila-profs li { flex: 1 0 min(308px, 90%); display: flex; }
+.fila-profs a { flex: 1; min-width: 0; flex-wrap: nowrap; gap: var(--space-xs); padding: 6px var(--space-xs); line-height: 1.3; }
+.lista-profs .prof-info { overflow-wrap: anywhere; }
+/* uma linha cada: um ofício de 80 letras, mesmo lá no fim da fila, aumentaria todos os cartões e empurraria o feed; inteiro, aparece no perfil e na busca */
+.fila-profs .prof-info > :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fila-profs .prof-meta { gap: 0 var(--space-xs); }
+.gente .fila-profs .prof-preco { display: inline-flex; flex-direction: row; align-items: baseline; gap: 4px; margin: 0; }
+.gente .fila-profs .prof-preco b { font-size: var(--text-md); }
 .lista-profs .prof-preco { color: var(--color-ink-2); }
 @media (max-width: 379px) { .lista-profs a { flex-wrap: nowrap; } .lista-profs .prof-preco { flex-direction: column; gap: 0; align-items: flex-end; margin-left: 0; } }
 @media (max-width: 359px) { .lista-profs a { flex-wrap: wrap; } .lista-profs .prof-info { flex-basis: calc(100% - 56px - var(--space-sm)); } .lista-profs .prof-preco { flex-direction: row; gap: 6px; align-items: baseline; margin-left: calc(56px + var(--space-sm)); } }
-.gente-espera { min-height: 21rem; }
+.gente-espera { min-height: 5.5rem; }
+.feed-cabeca { padding-block: var(--space-xs) 0; border-bottom: 0; }
+.stories { padding-top: var(--space-2xs); }
+.feed > .vazio { padding-inline: var(--space-md); }
+.stories .bolinha { width: 56px; height: 56px; margin: 0 auto; }
+.stories .bolinha-nome { margin-top: 2px; }
+/* a área do + (44 px) começa depois do meio da bolinha: tocar nela abre o story */
+.stories .bolinha-mais { top: 29px; right: -13px; }
+.stories .bolinha-mais::before, .stories .bolinha-mais .ic { translate: -5px -5px; }
 .convite { padding: var(--space-2xs) 0; color: var(--color-ink-2); }
 .convite a { display: inline-flex; align-items: center; min-height: 44px; color: var(--color-brand); font-weight: 700; }
 .da-area h2 { padding: var(--space-md) var(--space-md) var(--space-2xs); font-size: var(--text-lg); }
