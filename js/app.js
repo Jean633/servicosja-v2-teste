@@ -1,5 +1,5 @@
 import { CATEGORIAS, CAT_ANTIGA, BAIRROS, PRECOS, atalhosDe } from './dados.js';
-import { sugerir, dividirPagamento, reais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml, acharCupom, contaAnuncio, mmss, haQuanto, rodaDeStories } from './logica.js';
+import { sugerir, dividirPagamento, reais, lerReais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml, acharCupom, contaAnuncio, mmss, haQuanto, rodaDeStories } from './logica.js';
 import { sb, traduz, quemEsta, criarConta, entrar, sair, completarPerfil, salvarPerfil, lerPerfis, bancoFase2, voltaDaSenha, pedirSenha, trocarSenha, apagarConta } from './conta.js';
 import { SUPABASE_URL, COBRANCA_LIGADA, SENHA_POR_EMAIL, AVISO_NO_CELULAR, QUEM_VIU_STORY, COMECAR_POR } from './config.js';
 import { PATROCINADORES, PLANOS_ANUNCIO, CUPONS } from './patrocinadores.js';
@@ -756,7 +756,7 @@ function telaChat(id) {
     ${souPro ? `<div class="orc-novo"><button class="btn btn-claro" data-acao="orc-abrir" aria-expanded="${orcAberto}">${ic('receipt-text')}Mandar orçamento</button>
       ${orcAberto ? `<form id="form-orc" class="form cartao"><label>Serviço<input name="servico" required maxlength="120" placeholder="Ex.: conserto do fogão"></label>
         <div class="linha-2"><label>Dia<input name="data" type="date" required value="${hojeISO(1)}"></label><label>Hora<input name="hora" type="time" required value="14:00"></label></div>
-        <label>Valor (R$)<input name="valor" type="number" min="1" step="1" required inputmode="numeric"></label>
+        <label>Valor<input name="valor" type="text" inputmode="decimal" autocomplete="off" maxlength="18" data-dinheiro required placeholder="R$ 0,00"></label>
         <button class="btn" type="submit">Mandar para ${esc(outro.nome.split(' ')[0])}</button></form>` : ''}</div>` : ''}</div>
     ${gravando?.id === id ? `<div class="chat-form chat-gravando" role="group" aria-label="Gravando áudio"><button class="btn btn-redondo btn-claro" type="button" data-acao="grav-cancelar" aria-label="Apagar áudio">${ic('trash-2')}</button>
       <span class="grav-ponto" aria-hidden="true"></span><span class="grav-txt" aria-live="off"><b id="grav-tempo">${mmss(segGravando())}</b>Gravando…</span>
@@ -915,7 +915,7 @@ function telaAgenda() {
         <label>Serviço<input name="servico" required maxlength="120" placeholder="Ex.: troca de chuveiro"></label>
         <div class="linha-2"><label>Dia<input name="data" type="date" required value="${diaAgenda}"></label><label>Hora<input name="hora" type="time" required value="09:00"></label></div>
         <label>Endereço<input name="endereco" required maxlength="200" placeholder="Rua, número e bairro"></label>
-        <label>Valor (R$)<input name="valor" type="number" min="0" step="0.01" required inputmode="decimal"></label>
+        <label>Valor<input name="valor" type="text" inputmode="decimal" autocomplete="off" maxlength="18" data-dinheiro required placeholder="R$ 0,00"></label>
         <label>Observação<input name="nota" maxlength="500" placeholder="Opcional"></label>
         <button class="btn" type="submit">Marcar na agenda</button></form>` : ''}</div>` : ''}
     <h2 class="titulo-secao">Compromissos de ${dataDeIso(diaAgenda).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' })}</h2>
@@ -1018,7 +1018,7 @@ let modoConta = 'criar', papelCadastro = 'cliente';
 const opcoesBairro = sel => Object.keys(BAIRROS).map(b => `<option ${b === sel ? 'selected' : ''}>${b}</option>`).join('');
 const camposProf = (p = {}) => `<label>O que você faz<input name="oficio" required maxlength="80" value="${esc(p.oficio || '')}" placeholder="Ex.: Eletricista residencial"></label>
   <label>Categoria<select name="cat" required>${CATEGORIAS.map(c => `<option value="${c.id}" ${c.id === (CAT_ANTIGA[p.cat] || p.cat) ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></label>
-  <label>Preço a partir de (R$)<input name="a_partir" type="number" min="0" step="1" inputmode="numeric" value="${p.aPartir || ''}" placeholder="Opcional"></label>`;
+  <label>Preço a partir de<input name="a_partir" type="text" inputmode="decimal" autocomplete="off" maxlength="18" data-dinheiro value="${p.aPartir ? centavos(p.aPartir) : ''}" placeholder="R$ 0,00 (opcional)"></label>`;
 const escolhaPapel = () => `<label>Como vai usar<select name="papel"><option value="cliente">Quero contratar</option><option value="profissional" ${papelCadastro === 'profissional' ? 'selected' : ''}>Sou profissional</option></select></label>
   ${papelCadastro === 'profissional' ? camposProf() : ''}`;
 function telaPerfil() {
@@ -1541,6 +1541,12 @@ ligarVideos({
   fecharPainel: post => { const tinha = abertos.delete(post); if (tinha) render(); return tinha; },
 });
 // Pelo Tab, o Chrome não rola um cartão que já aparece pela metade.
+// Dinheiro: saiu do campo, 50 vira R$ 50,00. O evento de escrever faz o rascunho guardar o valor novo.
+document.addEventListener('focusout', e => {
+  if (!e.target.matches?.('[data-dinheiro]')) return;
+  const n = lerReais(e.target.value), certo = Number.isNaN(n) ? e.target.value : centavos(n);
+  if (certo !== e.target.value) { e.target.value = certo; e.target.dispatchEvent(new Event('input', { bubbles: true })); }
+});
 document.addEventListener('focusin', e => { if (e.target.matches('.fila-profs a:focus-visible')) e.target.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
 document.addEventListener('click', e => {
   if (e.target.closest('a[href="#feed"]') && $('.puxar')) { // já está no feed: sobe até o começo
@@ -1722,6 +1728,7 @@ document.addEventListener('submit', e => {
   const f = e.target, v = Object.fromEntries(new FormData(f));
   const t = s => String(s ?? '').trim();
   umPorVez(async () => {
+    if ([...f.querySelectorAll('[data-dinheiro]')].some(c => t(c.value) && Number.isNaN(lerReais(c.value)))) return avisar('Escreva o valor assim: 50 ou 50,90.');
     if (f.id === 'form-cupom') {
       cupomAnuncio = acharCupom(v.cupom, CUPONS);
       cupomErro = cupomAnuncio ? '' : t(v.cupom) ? 'Cupom não encontrado. Confira as letras e os números.' : 'Digite o código do cupom.';
@@ -1765,7 +1772,7 @@ document.addEventListener('submit', e => {
       if (erro) { U = await quemEsta(); await atualizar(); return avisar(erro); }
       limparPainel(); pararGravacao(); pararAudio(); mudarPix(null); if (AVISO_NO_CELULAR) await desligarAviso().catch(() => {}); U = null; ouvirMensagens(); location.hash = '#perfil'; await atualizar(); avisar('Sua conta foi apagada.');
     } else if (f.id === 'form-orc') {
-      const valor = Number(v.valor);
+      const valor = lerReais(v.valor);
       if (!t(v.servico) || !ISO.test(v.data) || !HORA.test(v.hora) || !(valor > 0)) return avisar('Preencha serviço, dia, hora e valor.');
       f.setAttribute('data-limpar', '');
       if (await mandar(location.hash.split('/')[1], { tipo: 'orcamento', orcamento: { servico: t(v.servico), valor, data: v.data, hora: v.hora } })) { orcAberto = false; render(); }
@@ -1786,7 +1793,7 @@ document.addEventListener('submit', e => {
       if (r.erro) return avisar(r.erro);
       limparPainel(); U = r.usuario; ouvirMensagens(); await atualizar(); window.scrollTo(0, 0); avisar(modoConta === 'criar' ? 'Conta criada. Boas-vindas ao ServiçosJá!' : 'Pronto, você entrou.');
     } else if (f.id === 'form-agenda') {
-      const valor = Number(v.valor);
+      const valor = lerReais(v.valor);
       if (!t(v.cliente_nome) || !t(v.servico) || !t(v.endereco) || !ISO.test(v.data) || !HORA.test(v.hora) || !ehNum(valor)) return avisar('Preencha cliente, serviço, dia, hora, endereço e valor.');
       const { error } = await sb.from('agenda').insert({ cliente: null, cliente_nome: t(v.cliente_nome), profissional: U.id, data: v.data, hora: v.hora,
         servico: t(v.servico), endereco: t(v.endereco), valor, nota: t(v.nota) || null });

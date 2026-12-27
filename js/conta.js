@@ -1,7 +1,7 @@
 // Conta de verdade (Supabase Auth + tabela perfis) e o cliente do banco usado pelo app inteiro.
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_CHAVE } from './config.js';
-import { planoVale } from './logica.js';
+import { planoVale, lerReais } from './logica.js';
 
 // O link do e-mail de senha volta com os dados depois do #; lido aqui, antes de o cliente do Supabase usar e limpar o endereço.
 const volta = new URLSearchParams(location.hash.slice(1));
@@ -51,7 +51,7 @@ const camposPerfil = d => {
   return { nome: d.nome, bairro: d.bairro, papel: prof ? 'profissional' : 'cliente',
     // dados de profissional ficam guardados mesmo no modo cliente (voltar a profissional não pede de novo)
     oficio: d.oficio || null, cat: d.cat || null,
-    a_partir: d.a_partir !== '' && d.a_partir != null ? Number(d.a_partir) : null,
+    a_partir: d.a_partir !== '' && d.a_partir != null ? lerReais(d.a_partir) : null,
     ...(d.bio !== undefined && { bio: d.bio || null }),
     ...(bancoFase2 && d.whatsapp !== undefined && { whatsapp: d.whatsapp || null }) };
 };

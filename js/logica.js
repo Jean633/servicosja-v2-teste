@@ -124,6 +124,13 @@ export function dividirPagamento(valor, taxa) {
   return { cliente: total / 100, app: app / 100, profissional: (total - app) / 100 };
 }
 
+// "50", "50,9", "1.500" ou "R$ 1.500,00" viram número; vazio ou outra coisa = NaN. Ponto com 3 casas é milhar.
+export function lerReais(texto) {
+  const t = String(texto ?? '').replace(/R\$|\s/g, '');
+  if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(t)) return Number(t.replaceAll('.', '').replace(',', '.'));
+  return /^\d+([.,]\d{1,2})?$/.test(t) ? Number(t.replace(',', '.')) : NaN;
+}
+
 export function reais(v) {
   if (v === 0) return 'Grátis';
   const cent = Math.round(v * 100) % 100 !== 0;
