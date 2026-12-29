@@ -144,12 +144,22 @@ export function atalhosDe(primeira) {
   return [...(dela.length || !c ? dela : c.subs.slice(0, 4).map(([s]) => [c.id, s, c.icone, s])), ...ATALHOS.filter(a => a[0] !== primeira)].slice(0, 7);
 }
 
-// Coordenadas aproximadas em km a partir do Centro (só para medir distância no exemplo).
+// Bairros de Uberlândia, com a coordenada aproximada em km a partir do Centro. Sem coordenada (null), o app mostra só o nome, nunca uma distância.
+// Os 14 primeiros já estão em perfis salvos: não mude o nome. Os outros são os que mais têm profissionais (contagem de 26/12/2026) e os demais
+// bairros oficiais; grafia de correiodeuberlandia.com.br/quais-sao-os-bairros-de-uberlandia e das páginas "Zona Leste" e "Zona Oeste" da Wikipédia.
 export const BAIRROS = {
   'Centro': [0, 0], 'Martins': [-1.5, 1], 'Brasil': [1.5, 1.8], 'Saraiva': [1, -2.5],
   'Tibery': [3.5, 2.5], 'Santa Mônica': [4, -1], 'Umuarama': [2.5, 4.5], 'Custódio Pereira': [5, 1.5],
   'Segismundo Pereira': [5.5, -2.5], 'Jardim Patrícia': [-5, 3], 'Luizote de Freitas': [-7, 1],
   'Planalto': [-6, -2], 'Granada': [1, -6], 'Laranjeiras': [0, -7.5],
+  ...Object.fromEntries(['Shopping Park', 'Morumbi', 'São Jorge', 'Jardim Canaã', 'Presidente Roosevelt', 'Jardim Europa', 'Jardim Holanda', 'Jardim Brasília',
+    'Jardim das Palmeiras', 'Residencial Integração', 'Mansour', 'Tocantins', 'Pequis', 'Osvaldo Rezende', 'Tubalina', 'Chácaras Tubalina e Quartel', 'Santa Rosa',
+    'Panorama', 'Guarani', 'Monte Hebron', 'Jardim Ipanema', 'Minas Gerais', 'Aclimação', 'Pacaembu', 'Morada Nova', 'Alto Umuarama', 'Taiaman',
+    'Nossa Senhora das Graças', 'Jaraguá', 'Novo Mundo', 'Nossa Senhora Aparecida', 'Lagoinha', 'Marta Helena', 'Santa Luzia', 'Cidade Jardim', 'Grand Ville',
+    'Dona Zulmira', 'Maravilha', 'Alvorada', 'Patrimônio', 'Daniel Fonseca', 'Maria Rezende', 'Élisson Prieto', 'Tabajaras', 'Bom Jesus', 'Nova Uberlândia',
+    'Pampulha', 'Residencial Lago Azul', 'Carajás', 'Vigilato Pereira', 'Cazeca', 'Jardim Inconfidência', 'Aurora', 'Jardim Sucupira', 'Residencial Gramado',
+    'Residencial Viviane', 'Fundinho', 'Lídice', 'Morada da Colina', 'Gávea', 'Jardim Karaíba', 'Jardim Sul', 'São José', 'Distrito Industrial', 'Granja Marileusa',
+    'Morada dos Pássaros', 'Portal do Vale', 'Morada do Sol', 'Mansões Aeroporto'].map(b => [b, null])),
 };
 
 // cat: categoria principal · aPartir: menor preço em R$ · orcamento: o que ele manda no chat do exemplo.

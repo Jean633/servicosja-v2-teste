@@ -29,7 +29,7 @@ const pedacos = s => String(s ?? '').normalize('NFC').toLowerCase().split(/[^\p{
 export const radicais = s => [...new Set(pedacos(s).map(x => radical(x.p)))].sort();
 
 // Quantas letras separam duas palavras (troca de vizinhas conta uma); para de contar quando passa do limite.
-function distancia(a, b, limite) {
+export function distancia(a, b, limite) {
   if (Math.abs(a.length - b.length) > limite) return 99;
   let antes = [], linha = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {
@@ -114,6 +114,13 @@ export function oficiosDe(oficio, cat) {
 // Mesmo ofício, ou um deles vale para a subcategoria inteira do outro.
 const cobre = (a, b) => a.lugares.some(x => x.serv === undefined && b.lugares.some(y => y.cat === x.cat && y.sub === x.sub && y.serv !== ''));
 const combina = (seus, pedidos) => seus.some(x => pedidos.some(y => x === y || cobre(x, y) || cobre(y, x) || x.lugares.some(l => l.onde === y.tambem)));
+
+// Quem diz no perfil que faz este tipo de serviço do catálogo (sem serv, qualquer um do grupo), na ordem em que veio.
+export function quemFaz(pessoas, cat, sub, serv) {
+  const daqui = (l, s) => l.cat?.id === cat && l.sub === sub && l.serv === s, tem = s => oficios.filter(o => o.lugares.some(l => daqui(l, s)));
+  const pedidos = !serv ? oficios.filter(o => o.lugares.some(l => l.cat?.id === cat && l.sub === sub)) : tem(serv).length ? tem(serv) : tem(undefined), nome = radicais(serv || sub);
+  return pessoas.filter(p => combina(oficiosDe(p.oficio, p.cat), pedidos) || (nome.length && contem(new Set(radicais(p.oficio)), nome)));
+}
 
 // Tudo o que a tela mostra. doBanco: ids de quem escreveu essa palavra nas suas (só os ids; a palavra não vem).
 export function procurar(texto, pessoas, doBanco = []) {

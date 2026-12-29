@@ -1,14 +1,15 @@
 import { CATEGORIAS, CAT_ANTIGA, BAIRROS, PRECOS, atalhosDe } from './dados.js';
-import { sugerir, dividirPagamento, reais, lerReais, distanciaKm, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml, acharCupom, contaAnuncio, mmss, haQuanto, rodaDeStories } from './logica.js';
+import { sugerir, dividirPagamento, reais, lerReais, distanciaKm, semAcentoNem, isoLocal, dataDeIso, gradeMes, planoVale, whatsappDe, linkWhatsapp, mdParaHtml, acharCupom, contaAnuncio, mmss, haQuanto, rodaDeStories, jaPassou, horaLivre, dePe, naMesmaHora, diaDaConversa, VALOR_MAX, VALOR_DEMAIS } from './logica.js';
 import { sb, traduz, quemEsta, criarConta, entrar, sair, completarPerfil, salvarPerfil, lerPerfis, bancoFase2, voltaDaSenha, pedirSenha, trocarSenha, apagarConta } from './conta.js';
-import { SUPABASE_URL, COBRANCA_LIGADA, SENHA_POR_EMAIL, AVISO_NO_CELULAR, QUEM_VIU_STORY, COMECAR_POR } from './config.js';
+import { SUPABASE_URL, COBRANCA_LIGADA, SENHA_POR_EMAIL, AVISO_NO_CELULAR, QUEM_VIU_STORY, COMECAR_POR, PAGAR_SERVICO_NO_APP } from './config.js';
 import { PATROCINADORES, PLANOS_ANUNCIO, CUPONS } from './patrocinadores.js';
 import { player, VELOCIDADES, ligarVideos, cuidarVideos, trocarSom, trocarVelocidade } from './video.js';
 import { ligarGestos } from './gestos.js';
 import { ligarStories, cuidarStories } from './stories.js';
 import { ligarCorte } from './corte.js';
 import { ligarCorteLivre } from './corte-livre.js';
-import { procurar, sugestoes } from './busca.js';
+import { procurar, sugestoes, quemFaz } from './busca.js';
+import { emailCerto, categoriaDe, bairroDe, faltaNoPerfil } from './cadastro.js';
 import { estadoDoAviso, ligarAviso, desligarAviso, renovarAviso, avisarNoCelular, ouvirAviso } from './aviso.js';
 
 // Versão de teste ligada ao banco (Supabase). Desenho copiado do Figma Make e do Lovable da parceira;
@@ -30,11 +31,12 @@ const midiaSegura = u => ehTexto(u) && u.startsWith(FOTOS_PUB) ? u : null;
 
 // ---------- estado ----------
 let U = null;            // perfil de quem entrou (tabela perfis + e-mail); null = ninguém
+let semRede = false;     // o app abriu e não conseguiu ler a conta ou os dados: a tela diz isso e oferece tentar de novo
 const modo = () => U?.papel === 'profissional' ? 'profissional' : 'cliente';
 // Posts vêm aos poucos (posts_pagina, em supabase/fase5-rede-social-24-12.sql) e trazem as pessoas que aparecem neles.
 // shortcut: perfis (para a busca), avaliações e seguidores ainda vêm de uma vez; o Supabase devolve até 1.000 linhas de cada, depois disso paginar.
 const D = { pessoas: new Map(), posts: new Map(), listas: new Map(), nov: { comentarios: [], curtidas: [], posts: new Map() }, escondidos: new Set(), bloqueados: null,
-  ofertas: [], avisos: [], anuncios: [], avaliacoes: [], seguindo: [], salvos: new Set(), msgs: [], agenda: [], audioUrl: new Map(), midiaUrl: new Map(), stories: [], storyUrl: new Map(), storyMarcado: new Set(), storyCurti: new Set(), vistas: new Map(), meusComs: null, buscas: null, palavras: null, pronto: false, sessaoLida: false };
+  ofertas: [], avisos: [], anuncios: [], perdidos: [], fase11: false, avaliacoes: [], seguindo: [], salvos: new Set(), msgs: [], agenda: [], audioUrl: new Map(), midiaUrl: new Map(), stories: [], storyUrl: new Map(), storyMarcado: new Set(), storyCurti: new Set(), vistas: new Map(), meusComs: null, buscas: null, palavras: null, pronto: false, sessaoLida: false };
 
 const pessoaDe = r => { const plano = planoVale(r); return { id: r.id, nome: r.nome, bairro: r.bairro, papel: r.papel, oficio: r.oficio || (r.papel === 'profissional' ? 'Profissional' : 'Cliente'),
   cat: CAT_ANTIGA[r.cat] || r.cat, aPartir: Number(r.a_partir) || 0, garantia: r.garantia_dias || 0, plano, pro: plano === 'pro', basico: plano === 'basico',
@@ -101,37 +103,39 @@ async function assinar(balde, paths, mapa) {
 // Trocou de conta na mesma aba: nada de quem saiu fica na memória, nem aparece enquanto o banco responde (achado do Codex 24/12).
 function esquecerOutraConta() {
   if (dono === U?.id) return;
+  if (dono) { rascunhos.clear(); limparPub(); catEscolhida = false; incerto = null; audiosPresos = []; } // sem dono antes, o rascunho é de quem acabou de entrar
   dono = U?.id; assinado = 0; limparPainel(); lerVistos(); esquecerAchados();
   [D.pessoas, D.posts, D.listas, D.escondidos, D.audioUrl, D.midiaUrl, D.storyUrl, D.storyMarcado, D.storyCurti, D.vistas].forEach(x => x.clear());
-  Object.assign(D, { msgs: [], agenda: [], avisos: [], ofertas: [], avaliacoes: [], stories: [], salvos: new Set(), bloqueados: null, meusComs: null, buscas: null, palavras: null, nov: { comentarios: [], curtidas: [], posts: new Map() }, pronto: false });
+  Object.assign(D, { msgs: [], agenda: [], perdidos: [], avisos: [], ofertas: [], avaliacoes: [], stories: [], salvos: new Set(), bloqueados: null, meusComs: null, buscas: null, palavras: null, nov: { comentarios: [], curtidas: [], posts: new Map() }, pronto: false });
 }
 async function recarregar(ordemNova) {
   esquecerOutraConta(); const quem = dono;
   if (Date.now() - assinado > 20 * 3600e3) { assinado = Date.now(); D.audioUrl.clear(); D.midiaUrl.clear(); }
   const [n, arg] = rotaAtual();
-  const [pe, of, av, se, sa, me, ag, avs, anu, nov, blo, sto, cur, vis, com, bus, pal, ...lis] = await Promise.all([
+  const [pe, of, av, se, sa, me, ag, avs, anu, nov, blo, sto, cur, vis, com, bus, pal, per, ...lis] = await Promise.all([
     lerPerfis(),
     sb.from('ofertas').select('*').order('criado', { ascending: false }),
     sb.from('avaliacoes').select('id,profissional,autor,nota,texto,criado').order('criado', { ascending: false }),
     sb.from('seguindo').select('seguidor,seguido'),
     U ? sb.from('salvos').select('post') : { data: [] },
     U ? sb.from('mensagens').select('*').order('criado') : { data: [] },
-    U ? sb.from('agenda').select('*').order('data') : { data: [] },
+    U ? sb.rpc('minha_agenda') : { data: [] }, // com os cancelados, que a tabela esconde do app antigo
     sb.from('avisos').select('*').order('criado', { ascending: false }),
     sb.from('anuncios').select('nome,imagem_url,link').order('publicada'),
     U ? sb.rpc('novidades') : { data: { comentarios: [], curtidas: [], posts: [], pessoas: [] } },
-    U && n === 'config' && arg === 'bloqueados' ? sb.rpc('meus_bloqueios') : { data: null },
+    U && (n === 'agenda' || (n === 'config' && ['bloqueados', 'apagar'].includes(arg))) ? sb.rpc('meus_bloqueios') : { data: null }, // na agenda e no apagar: o nome de quem foi bloqueado
     U ? sb.rpc('stories_agora') : { data: [] },
     U && QUEM_VIU_STORY ? sb.from('stories_vistos').select('story').eq('usuario', U.id).eq('curtiu', true) : { data: [] },
     U && QUEM_VIU_STORY && n === 'story' && arg === U.id ? sb.rpc('quem_viu') : { data: null },
     U && ['perfil', 'comentarios'].includes(n) ? sb.rpc('meus_comentarios') : { data: null },
     U && ['perfil', 'historico'].includes(n) ? sb.from('buscas').select('id,termo').order('criado', { ascending: false }) : { data: null },
     U && n === 'config' && arg === 'dados' && modo() === 'profissional' ? sb.from('palavras_perfil').select('palavra').order('ordem') : { data: null },
+    !U ? { data: [] } : !D.pronto || ['feed', 'agenda', 'notificacoes', 'config', 'prof'].includes(n) ? sb.rpc('meus_servicos_perdidos') : null, // só onde aparece; sem a fase 11 no banco, dá erro e a tela segue sem o que depende dela
     ...listasDaTela().map(ch => lerLista(ch, { nova: ordemNova || (D.listas.get(ch)?.velha && window.scrollY < 100) })),
   ]);
   if (quem !== U?.id) return; // a leitura era de quem saiu; a de quem entrou já está na fila
   const erro = [pe, of, av, se, sa, me, ag, nov, blo, com, bus, ...lis].find(r => r.error);
-  if (erro) { avisar(traduz(erro.error)); return; }
+  if (erro) { semRede = !D.pronto; avisar(traduz(erro.error)); return; }
   // Vídeo aberto por link ou pelo perfil, que não veio na página: entra na frente.
   if (n === 'reels' && UUID.test(arg || '') && !D.listas.get('videos')?.ids.includes(arg)) {
     const r = await lerLista(`post:${arg}`); lis.push(r.error ? { data: { pessoas: [] } } : r);
@@ -140,7 +144,9 @@ async function recarregar(ordemNova) {
   D.avaliacoes = av.data; D.pessoas = new Map();
   guardarPessoas([...lis.flatMap(r => r.data.pessoas), ...nov.data.pessoas, ...(com.data?.pessoas || []), ...(vis.data?.pessoas || []), ...pe.data]);
   D.nov = { comentarios: nov.data.comentarios, curtidas: nov.data.curtidas, posts: new Map(nov.data.posts.map(p => [p.id, p])) };
-  D.bloqueados = blo.data;
+  if (blo.data) D.bloqueados = blo.data;
+  if (per?.data) guardarPerdidos(per.data);
+  if (per && (!per.error || !semResposta(per.error))) D.fase11 = !per.error;
   if (com.data) D.meusComs = { total: com.data.total, lista: com.data.comentarios.filter(c => pessoa(c.dono)) };
   if (bus.data) D.buscas = bus.data;
   D.palavras = pal.data?.map(x => x.palavra) ?? null; // não leu: o campo não aparece, para não gravar por cima do que ela já tem
@@ -153,17 +159,18 @@ async function recarregar(ordemNova) {
   if (sto.data) D.stories = sto.data.filter(s => pessoa(s.autor)).map(s => ({ ...s, vence: Date.now() + s.resta * 1000 })); // falhou: fica o que já tinha
   if (cur.data) D.storyCurti = new Set(cur.data.map(x => x.story));
   if (vis.data) D.vistas = new Map(vis.data.stories.map(x => [x.story, x.gente.filter(g => pessoa(g.id))]));
-  D.agenda = ag.data;
+  D.agenda = ag.data; audiosPresos = audiosPresos.filter(a => !D.msgs.some(m => m.id === a.id)); // tinha chegado: só a resposta se perdeu
   // Link assinado já pronto: no iPhone o áudio só toca se o play sair direto do toque, sem esperar a rede.
   await Promise.all([assinar('audios', D.msgs.filter(m => m.tipo === 'audio').map(m => m.audio_path), D.audioUrl),
     assinar('conversas', D.msgs.filter(m => m.midia_path).map(m => m.midia_path), D.midiaUrl),
     ...D.stories.filter(s => D.msgs.some(m => m.story === s.id)).map(linkDoStory)]);
   if (U && planoVale(U) === 'pro' && n === 'painel') await lerPainel();
-  D.pronto = quem === U?.id;
+  D.pronto = quem === U?.id; semRede = false;
 }
 // Em fila: cada pedido lê o banco depois de ser feito (pegar carona numa leitura já em andamento devolvia dado velho).
 let fila = Promise.resolve();
 function atualizar(ordemNova = false) {
+  if (!D.sessaoLida) return fila; // ainda não sabe de quem é a conta: abrirApp lê tudo quando souber
   fila = fila.then(() => recarregar(ordemNova)).then(() => render()).catch(e => { console.error(e); avisar(traduz(e)); }); // erro não trava a fila
   return fila;
 }
@@ -177,7 +184,8 @@ const centavos = v => 'R$ ' + Number(v).toLocaleString('pt-BR', { minimumFractio
 const quando = iso => { const s = (Date.now() - new Date(iso)) / 1000; return s < 3600 ? `${Math.max(1, Math.round(s / 60))} min` : s < 86400 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} d`; };
 
 function avisar(txt) {
-  const a = $('#aviso'); a.textContent = txt; a.classList.add('ver');
+  const a = $('#aviso'); if (a.parentNode !== casaDoAviso()) casaDoAviso().append(a); // na folha aberta ele ficaria atrás
+  a.textContent = txt; a.classList.add('ver');
   clearTimeout(avisar.t); avisar.t = setTimeout(() => a.classList.remove('ver'), 3500);
 }
 
@@ -202,8 +210,15 @@ const vazio = (icone, texto, extra = '') => `<div class="vazio-grande">${ic(icon
 const cabeca = (titulo, { voltar = '#feed', sub = '', direita = '', cor = '', extra = '' } = {}) =>
   `<header class="cabeca ${cor}"><div class="cabeca-linha">${voltar ? `<a class="cabeca-voltar" href="${voltar}" aria-label="Voltar">${ic('arrow-left')}</a>` : ''}
     <div class="cabeca-titulo"><h1>${titulo}</h1>${sub ? `<small>${sub}</small>` : ''}</div>${direita}</div>${extra}</header>`;
-const precisaEntrar = (titulo, texto) => cabeca(titulo) + vazio('user', texto, '<a class="btn" href="#perfil">Entrar ou criar conta</a>');
 const carregando = (titulo, voltar) => cabeca(titulo, { voltar }) + '<p class="vazio">Carregando…</p>';
+// Foi criar a conta ou entrar no meio de alguma coisa (falar com um profissional, comentar): depois volta para lá.
+let voltarPara = '';
+const pedirConta = () => { if (!U) voltarPara = location.hash; location.hash = '#perfil'; };
+const voltarAoEscolhido = () => { if (voltarPara && !U.semPerfil) { location.hash = voltarPara; voltarPara = ''; } };
+const precisaEntrar = (titulo, texto) => !D.sessaoLida ? carregando(titulo) : cabeca(titulo) + vazio('user', texto, '<a class="btn" href="#perfil">Entrar ou criar conta</a>');
+// Entrar, criar conta e os textos legais não precisam do que ainda não veio.
+const mostraSemRede = n => semRede && !(D.sessaoLida && !U && n === 'perfil') && !Object.hasOwn(TEXTOS, n);
+const telaSemRede = () => cabeca('Sem internet', { voltar: '' }) + vazio('rotate-ccw', D.sessaoLida && !U ? 'Não deu para carregar o ServiçosJá. Confira a conexão.' : 'Sua conta continua guardada. Confira a conexão.', '<button type="button" class="btn" data-acao="tentar-rede">Tentar de novo</button>');
 const midiaHtml = (p, w, cls = '', extra = '') => p.tipo === 'video'
   ? `<video class="${cls}" src="${esc(p.midia)}#t=0.1" preload="metadata" muted playsinline ${extra}></video>`
   : `<img class="${cls}" src="${esc(p.midia)}" alt="Foto do serviço" loading="lazy" width="${w}">`;
@@ -217,13 +232,24 @@ const naoLidas = () => U ? D.msgs.filter(m => m.para === U.id && !m.lida) : [];
 const chatNaoLidas = () => new Set(naoLidas().map(m => m.de)).size;
 const VISTO = 'servicosja-notif-visto';
 // Serviço de hoje vira lembrete no sino, para o cliente e para o profissional. Sai da própria agenda: desmarcou, some; mudou a data, vale a nova.
-const lembretes = () => D.agenda.filter(a => a.data === hojeISO()).map(a => { const cedo = new Date(`${a.data}T00:00`).toISOString();
+// O outro desmarcou: aparece no sino para quem ficou sem o serviço.
+const desmarcados = () => D.agenda.filter(a => a.cancelado_em && a.cancelado_por !== U.id).map(a => ({ tipo: 'desmarcou', servico: a, autor: a.cancelado_por, criado: a.cancelado_em }));
+// A outra pessoa apagou a conta: o banco só diz o serviço, o dia e a hora (supabase/fase11-26-12.sql). Para o sino, vale quando este aparelho soube.
+const SOUBE = 'servicosja-servicos-perdidos', txtPerdido = s => `${esc(s.servico)}, ${esc(dataCurta(s.data))}, ${esc(s.hora.slice(0, 5))}. A outra pessoa apagou a conta.`;
+function guardarPerdidos(linhas) {
+  let soube = {}; try { soube = JSON.parse(localStorage.getItem(SOUBE)) || {}; } catch { /* aba privada: vale até fechar */ }
+  D.perdidos = linhas.filter(s => s.data >= hojeISO()).map(s => ({ ...s, soube: soube[s.id] || D.perdidos.find(x => x.id === s.id)?.soube || new Date().toISOString() }));
+  try { localStorage.setItem(SOUBE, JSON.stringify(Object.fromEntries(D.perdidos.map(s => [s.id, s.soube])))); } catch { /* idem */ }
+}
+const lembretes = () => D.agenda.filter(a => a.data === hojeISO() && !a.cancelado_em).map(a => { const cedo = new Date(`${a.data}T00:00`).toISOString();
   return { tipo: 'lembrete', servico: a, autor: a.cliente === U.id ? a.profissional : a.cliente, criado: a.criado > cedo ? a.criado : cedo }; });
 // Comentário e resposta dizem quem foi; curtida só diz o post (quem curtiu é do painel Pro).
 const notifs = () => U ? D.nov.comentarios.map(c => ({ ...c, tipo: 'comentario' }))
   .concat(D.nov.curtidas.map(c => ({ ...c, tipo: 'curtida' })))
   .concat(D.seguindo.filter(s => s.seguido === U.id).map(s => ({ tipo: 'seguiu', autor: s.seguidor })))
-  .concat(D.avisos.map(a => ({ tipo: 'aviso', autor: a.autor, texto: a.texto, foto: midiaSegura(a.foto_url), criado: a.criado }))).concat(lembretes()) : [];
+  .concat(D.avisos.map(a => ({ tipo: 'aviso', autor: a.autor, texto: a.texto, foto: midiaSegura(a.foto_url), criado: a.criado }))).concat(lembretes(), desmarcados())
+  .concat(D.avaliacoes.filter(a => a.profissional === U.id && pessoa(a.autor)).map(a => ({ tipo: 'avaliou', autor: a.autor, nota: a.nota, criado: a.criado })))
+  .concat(D.perdidos.map(s => ({ tipo: 'perdeu', servico: s, criado: s.soube }))) : [];
 const notifNovas = () => notifs().filter(n => n.criado && n.criado > (localStorage.getItem(VISTO) || '') && n.autor !== U.id).length; // o próprio aviso não conta como novo
 function menu(rota) {
   const atual = ABA_DA_ROTA[rota] || rota;
@@ -453,26 +479,31 @@ const STORY_SEG = 60;
 function escolherStory(f) {
   if (!comConta()) return;
   if (!/^(image|video)\//.test(f.type)) return avisar('Escolha uma foto ou um vídeo.');
-  if (f.size > LIMITE_ARQUIVO) return avisar('Arquivo grande demais: até 20 MB.');
+  if (grandeDemais(f)) return;
   const url = URL.createObjectURL(f), foto = f.type.startsWith('image/'); anexo = { f, url };
   abrirFolha('Seu story', `${foto ? quadroDeCorte(url, 'story') : previaAnexo(f, url)}<p class="folha-txt">Quem tem conta no ServiçosJá vê por 24 horas. Depois some sozinho.</p>
     <button type="button" class="btn btn-grande" data-acao="postar-story">${ic('circle-plus')}Postar story</button>`);
   if (foto) anexo.corte = cortarNaFolha('story');
 }
-async function postarStory() {
-  const a = anexo, v = $('#folha video'); if (!a) return;
+async function postarStory(a) {
+  const v = $('#folha video');
   if (v && !v.duration) await new Promise(r => { v.onloadedmetadata = v.onerror = r; setTimeout(r, 5000); v.load(); }); // o iPhone pode ainda não ter lido
   if (a !== anexo) return; // fechou a prévia enquanto lia
-  const dur = v?.duration, area = a.corte?.area(); fecharFolha();
-  if (v && !Number.isFinite(dur)) return avisar('Não deu para ler este vídeo. Escolha outro.');
-  if (dur > STORY_SEG + 1) return avisar(`O vídeo do story vai até ${STORY_SEG} segundos. Este tem ${Math.round(dur)}.`);
-  avisar('Enviando…');
-  const video = a.f.type.startsWith('video/'), arq = video ? a.f : await fotoPronta(a.f, 1600, area), balde = sb.storage.from('stories'); if (!arq) return;
-  const path = `${U.id}/${Date.now()}.${extensao(arq)}`, up = await balde.upload(path, arq, { contentType: arq.type, cacheControl: '60' });
-  if (up.error) return avisar('Não deu para enviar. Confira a internet.');
-  const { error } = await sb.from('stories').insert({ tipo: video ? 'video' : 'foto', midia_path: path });
-  if (error) { balde.remove([path]); return avisar(traduz(error)); }
-  location.hash = '#feed'; await atualizar(); avisar('Seu story está no ar por 24 horas.');
+  const dur = v?.duration, area = a.corte?.area(), corte = JSON.stringify(area ?? null), video = a.f.type.startsWith('video/');
+  if (v && !Number.isFinite(dur)) { fecharFolha(); return avisar('Não deu para ler este vídeo. Escolha outro.'); }
+  if (dur > STORY_SEG + 1) { fecharFolha(); return avisar(`O vídeo do story vai até ${STORY_SEG} segundos. Este tem ${Math.round(dur)}.`); }
+  if (a.corteDoArquivo !== corte) { // primeira vez, ou mudou o corte antes de tentar de novo
+    const arq = video ? a.f : await fotoPronta(a.f, 1600, area); if (!arq) return fecharFolha();
+    Object.assign(a, { arq, corteDoArquivo: corte, subiu: false, path: `${U.id}/${Date.now()}.${extensao(arq)}` });
+  }
+  if (!(a.subiu ||= await subir('stories', a.path, a.arq, { cacheControl: '60' }))) return naoFoi();
+  if (a !== anexo) return avisar('Envio cancelado.');
+  const { error } = await sb.from('stories').insert({ tipo: video ? 'video' : 'foto', midia_path: a.path });
+  if (error && error.code !== '23505') { // 23505: o caminho é único; a primeira tentativa tinha gravado
+    if (!semResposta(error)) { sb.storage.from('stories').remove([a.path]); a.corteDoArquivo = null; }
+    return avisar(traduz(error));
+  }
+  fecharFolha(); location.hash = '#feed'; await atualizar(); avisar('Seu story está no ar por 24 horas.');
 }
 // Arquivo de story que já saiu do ar: ninguém abre mais, e o aparelho do dono tira da pasta quando abre o app.
 // shortcut: quem não volta ao app deixa o arquivo guardado (fechado para todos); se pesar, uma tarefa no servidor limpa.
@@ -569,18 +600,20 @@ function telaOfertas() {
 
 // ---------- serviços e busca ----------
 const meuBairro = () => U?.bairro || 'Centro';
-// Sem conta o app não sabe onde a pessoa mora: mostra o bairro do profissional, e não uma distância medida do Centro.
-const ondeFica = p => `<span>${ic('map-pin')}${!U ? esc(p.bairro) : p.km ? virgula(p.km) + ' km' : 'No seu bairro'}</span>`;
+// Sem conta, ou com um bairro sem coordenada, o app não sabe a distância: mostra o bairro do profissional, e não um número inventado.
+const ondeFica = p => `<span>${ic('map-pin')}${!U || p.km == null ? esc(p.bairro) : p.km ? virgula(p.km) + ' km' : 'No seu bairro'}</span>`;
 const linhaProf = p => `<li><a href="#prof/${p.id}">${retrato(p, 56)}<span class="prof-info"><strong>${esc(p.nome)} ${selo(p)}</strong>
   <small>${esc(p.oficio)}</small><span class="prof-meta">${estrela(p)}${p.avaliacoes ? `<small>(${p.avaliacoes})</small>` : ''}${ondeFica(p)}</span></span>
   <span class="prof-preco">${p.aPartir ? `<small>a partir de</small><b>${reais(p.aPartir)}</b>` : '<small>pergunte o preço</small>'}</span></a></li>`;
 function telaServicos(arg) {
   if (arg) {
     const c = cat(arg); if (!c) return cabeca('Serviços', { voltar: '#servicos' }) + vazio('search', 'Categoria não encontrada.');
-    const ps = sugerir(profs(), BAIRROS, { categoria: c.id, bairro: meuBairro() });
+    const ps = sugerir(profs(), BAIRROS, { categoria: c.id, bairro: meuBairro() }), q = rotaAtual()[2], [sub, itens = []] = c.subs.find(([s]) => s === q.get('sub')) || [], serv = itens.find(i => i === q.get('serv'));
+    const fazem = sub ? quemFaz(ps, c.id, sub, serv) : ps, outros = ps.filter(p => !fazem.includes(p)), lista = l => `<ul class="lista-profs">${l.map(linhaProf).join('')}</ul>`;
     return cabeca(esc(c.nome), { voltar: '#servicos' }) + `<div class="conteudo">
-      <div class="chips" aria-label="Tipos de serviço">${c.subs.map(([s]) => `<span class="chip">${esc(s)}</span>`).join('')}</div>
-      ${ps.length ? `<ul class="lista-profs">${ps.map(linhaProf).join('')}</ul>`
+      <nav class="chips" aria-label="Tipos de serviço">${c.subs.map(([s]) => `<a class="chip chip-bt" href="#servicos/${c.id}${s === sub ? '' : `?sub=${encodeURIComponent(s)}`}" ${s === sub ? 'aria-current="true"' : ''}>${esc(s)}</a>`).join('')}</nav>
+      ${ps.length && sub ? `<h2 class="titulo-secao">${esc(serv || sub)}</h2>${fazem.length ? lista(fazem) : '<p class="vazio">Ninguém daqui diz no perfil que faz isso.</p>'}${outros.length ? `<h2 class="titulo-secao">Outros em ${esc(c.nome)}</h2>${lista(outros)}` : ''}`
+        : ps.length ? lista(ps)
         : D.pronto ? vazio('search', 'Ainda não tem profissional desta categoria. Conhece alguém? Indique o ServiçosJá.', `<a class="btn" href="#servicos">Ver outros serviços</a>${convite()}`) : vazio('search', 'Carregando…')}</div>`;
   }
   return cabeca('Todos os Serviços', { extra: `<label class="cabeca-busca"><span class="sr">Buscar serviços</span>${ic('search')}<input id="busca" type="search" placeholder="Buscar serviços..." autocomplete="off"></label>` })
@@ -588,7 +621,7 @@ function telaServicos(arg) {
     <ul class="lista-cats">${CATEGORIAS.map(c => { const n = profs().filter(p => p.cat === c.id).length;
       return `<li><details><summary><span class="cat-ic" style="--h:${c.matiz}">${ic(c.icone)}</span><span class="cat-txt"><strong>${esc(c.nome)}</strong><small>${n ? `${n} profissiona${n > 1 ? 'is' : 'l'}` : `${c.subs.length} categorias`}</small></span>${ic('chevron-down', 'seta')}</summary>
       <div class="cat-grupos">${c.subs.map(([s, itens]) => `<details class="cat-sub"><summary><span>${esc(s)}</span><small>${itens.length}</small>${ic('chevron-down', 'seta')}</summary>
-        <div class="cat-subs">${itens.map(i => `<a href="#servicos/${c.id}">${esc(i)}</a>`).join('')}</div></details>`).join('')}
+        <div class="cat-subs">${itens.map(i => `<a href="#servicos/${c.id}?sub=${encodeURIComponent(s)}&serv=${encodeURIComponent(i)}">${esc(i)}</a>`).join('')}</div></details>`).join('')}
         <a class="cat-todos" href="#servicos/${c.id}">Ver profissionais ${ic('chevron-right')}</a></div></details></li>`; }).join('')}</ul>`;
 }
 
@@ -664,26 +697,30 @@ function telaProf(id) {
   if (id === U?.id) { setTimeout(() => location.replace('#perfil')); return ''; }
   const chave = `pessoa:${id}`, avs = D.avaliacoes.filter(a => a.profissional === id);
   const km = distanciaKm(BAIRROS, meuBairro(), p.bairro);
-  const podeAvaliar = U && D.agenda.some(a => a.cliente === U.id && a.profissional === id) && !avs.some(a => a.autor === U.id);
+  const minha = U && avs.find(a => a.autor === U.id), podeAvaliar = U && !minha && D.agenda.some(a => a.cliente === U.id && a.profissional === id && (a.cancelado_em || jaPassou(a.data, a.hora)));
   return perfilTopo(p, {
     capa: capaDe(p, chave),
-    nota: `<div class="perfil-fatos"><p class="perfil-nota">${estrela(p)} <span>${!p.avaliacoes ? 'sem avaliação ainda' : p.avaliacoes === 1 ? '(1 avaliação)' : `(${p.avaliacoes} avaliações)`}</span></p>
+    nota: `<div class="perfil-fatos"><p class="perfil-nota">${estrela(p)} <span>${contaAvaliacoes(p)}</span></p>
       <p class="perfil-preco">${p.aPartir ? `a partir de <b>${reais(p.aPartir)}</b>` : 'Pergunte o preço'}</p></div>`,
-    local: `<span>${ic('map-pin')}Bairro ${esc(p.bairro)}, Uberlândia${!U ? '' : km ? ` · ${virgula(km)} km` : ' · perto de você'}</span>${p.garantia ? `<span>${ic('shield-check')}${p.garantia >= 365 ? '1 ano' : `${p.garantia} dias`} de garantia</span>` : ''}`,
+    local: `<span>${ic('map-pin')}Bairro ${esc(p.bairro)}, Uberlândia${!U || km == null ? '' : km ? ` · ${virgula(km)} km` : ' · perto de você'}</span>${p.garantia ? `<span>${ic('shield-check')}${p.garantia >= 365 ? '1 ano' : `${p.garantia} dias`} de garantia</span>` : ''}`,
     botao: '',
   }) + `
     <section class="bloco" aria-labelledby="t-port"><h2 id="t-port" class="bloco-titulo">${ic('briefcase')}Portfólio</h2>
       ${portfolio(chave, 'Ainda sem fotos no portfólio. Peça uma foto do trabalho por mensagem.')}</section>
     <section class="bloco" aria-label="Sobre">${p.bio ? `<p class="perfil-bio">${esc(p.bio)}</p>` : ''}<dl class="numeros numeros-peq">${[['Publicações', D.listas.get(chave)?.total ?? 0], ['Seguidores', D.seguindo.filter(s => s.seguido === id).length], ['Seguindo', D.seguindo.filter(s => s.seguidor === id).length]].map(([t, v]) => `<div><dd>${v}</dd><dt>${t}</dt></div>`).join('')}</dl></section>
     <section class="bloco" aria-labelledby="t-av"><div class="bloco-linha"><h2 id="t-av" class="bloco-titulo">${ic('star-cheia', 'estrela')}Avaliações (${p.avaliacoes})</h2>${p.avaliacoes ? `<span class="nota-grande">${virgula(p.nota.toFixed(1))}</span>` : ''}</div>
-      ${podeAvaliar ? `<form id="form-avaliar" class="form cartao" data-prof="${id}"><p class="form-titulo">Como foi o serviço?</p>
-        <label>Nota<select name="nota">${[5, 4, 3, 2, 1].map(n => `<option value="${n}">${n} estrela${n > 1 ? 's' : ''}</option>`).join('')}</select></label>
-        <label>Comentário<input name="texto" maxlength="500" autocomplete="off"></label><button class="btn" type="submit">Mandar avaliação</button></form>` : ''}
-      ${avs.length ? `<ul class="avaliacoes">${avs.map(a => { const n = pessoa(a.autor)?.nome || 'Cliente'; return `<li><span class="logo logo-roxo" style="--t:40px">${esc(iniciais(n))}</span><div><strong>${esc(n)}</strong> <span class="estrelas" role="img" aria-label="${a.nota} de 5 estrelas">${ic('star-cheia', 'estrela').repeat(a.nota)}</span>${a.texto ? `<p>${esc(a.texto)}</p>` : ''}</div></li>`; }).join('')}</ul>`
-        : '<p class="vazio">Ainda sem avaliações. Só avalia quem fechou serviço pelo app.</p>'}</section>
+      ${podeAvaliar || (minha && mudandoNota === id) ? `<form id="form-avaliar" class="form cartao" data-prof="${id}"><p class="form-titulo">${minha ? 'Mudar a sua avaliação' : 'Como foi o serviço?'}</p>
+        <label>Nota<select name="nota" required><option value="">Escolha a nota</option>${[5, 4, 3, 2, 1].map(n => `<option value="${n}" ${n === minha?.nota ? 'selected' : ''}>${estrelas(n)}</option>`).join('')}</select></label>
+        <label>Comentário<input name="texto" maxlength="500" autocomplete="off" value="${esc(minha?.texto)}"></label><button class="btn" type="submit">${minha ? 'Salvar mudança' : 'Mandar avaliação'}</button>${minha ? '<button class="btn btn-claro" type="button" data-acao="nao-mudar-nota">Não mudar</button>' : ''}</form>` : ''}
+      ${listaAvaliacoes(avs, 'Ainda sem avaliações. Só avalia quem fechou serviço pelo app.')}</section>
     <div class="falar"><a class="btn" href="#chat/${id}">${ic('message-circle')}Enviar mensagem</a>${p.whatsapp ? `<a class="btn btn-claro" href="${esc(linkWhatsapp(p.whatsapp, OLA_WHATS))}" target="_blank" rel="noopener" aria-label="Chamar no WhatsApp">${ic('phone')}WhatsApp</a>` : ''}</div>`;
 }
 
+let mudandoNota = null; // de quem é a avaliação que a pessoa está corrigindo
+const estrelas = n => `${n} estrela${n > 1 ? 's' : ''}`;
+const contaAvaliacoes = p => !p.avaliacoes ? 'sem avaliação ainda' : p.avaliacoes === 1 ? '(1 avaliação)' : `(${p.avaliacoes} avaliações)`;
+const listaAvaliacoes = (avs, nada) => avs.length ? `<ul class="avaliacoes">${avs.map(a => { const n = pessoa(a.autor)?.nome || 'Cliente'; return `<li><span class="logo logo-roxo" style="--t:40px">${esc(iniciais(n))}</span><div><strong>${esc(n)}</strong> <span class="estrelas" role="img" aria-label="${a.nota} de 5 estrelas">${ic('star-cheia', 'estrela').repeat(a.nota)}</span>${a.texto ? `<p>${esc(a.texto)}</p>` : ''}${a.autor === U?.id && D.fase11 ? `<button type="button" class="btn btn-claro btn-mini" data-mudar-nota="${esc(a.profissional)}">Mudar</button>` : ''}</div></li>`; }).join('')}</ul>`
+  : `<p class="vazio">${nada}</p>`;
 const OLA_WHATS = 'Olá! Vi seu perfil no ServiçosJá.';
 
 // ---------- chat com texto, áudio, orçamento e pagamento ----------
@@ -695,10 +732,10 @@ function telaChatLista() {
   const linha = id => {
     const ms = conversaCom(id), ult = ms[ms.length - 1], outro = pessoa(id), novas = ms.filter(m => m.para === U.id && !m.lida).length;
     const deMim = ult.de === U.id ? 'Você: ' : '';
-    const resumo = ult.tipo === 'orcamento' ? `Orçamento: ${reais(Number(ult.orcamento?.valor) || 0)}${ult.orcamento?.pago ? ' · pago' : ''}` : deMim + (ult.tipo === 'audio' ? `Áudio (${mmss(ult.dur)})` : ult.tipo === 'foto' ? 'Foto' : ult.tipo === 'video' ? 'Vídeo' : ult.texto);
+    const resumo = ult.tipo === 'orcamento' ? `Orçamento: ${reais(Number(ult.orcamento?.valor) || 0)}${estadoOrc(ult).naAgenda ? ' · combinado' : estadoOrc(ult).fim ? ' · ' + estadoOrc(ult).fim.split(' ')[0].toLowerCase() : estadoOrc(ult).venceu ? ' · venceu' : ''}` : deMim + (ult.tipo === 'audio' ? `Áudio (${mmss(ult.dur)})` : ult.tipo === 'foto' ? 'Foto' : ult.tipo === 'video' ? 'Vídeo' : ult.texto);
     return `<li><a href="#chat/${id}" class="${novas ? 'nao-lida' : ''}"><span class="avatar-online">${retrato(outro, 52)}</span>
       <span class="chat-txt"><strong>${esc(outro.nome)}</strong><small>${esc(resumo)}</small></span>
-      <span class="chat-lado"><small>${esc(horaDe(ult.criado))}</small>${novas ? `<span class="conta-azul">${novas}</span>` : ''}</span></a></li>`;
+      <span class="chat-lado"><small>${esc(diaDaConversa(ult.criado) === 'Hoje' ? horaDe(ult.criado) : diaDaConversa(ult.criado, undefined, true))}</small>${novas ? `<span class="conta-azul">${novas}</span>` : ''}</span></a></li>`;
   };
   return cabeca('Conversas', { direita: `<a class="cabeca-pill" href="#feed">Voltar</a>`, voltar: '',
       extra: `<label class="cabeca-busca"><span class="sr">Buscar conversas</span>${ic('search')}<input id="busca-chat" type="search" placeholder="Buscar conversas..." autocomplete="off" value="${esc(filtroChat)}"></label>` })
@@ -707,19 +744,41 @@ function telaChatLista() {
 }
 
 const orcValido = o => o && ehTexto(o.servico) && ehNum(Number(o.valor)) && ISO.test(o.data) && HORA.test(o.hora);
-function bolhaOrc(m, souPro) {
+// Em que pé está o orçamento. "pago" sozinho não vale: quem recebe consegue gravar isso sem o serviço entrar na agenda.
+const porQuem = id => id === U.id ? 'você' : primeiroNome(id);
+function estadoOrc(m) {
+  const a = D.agenda.find(x => x.orcamento === m.id);
+  if (a) return a.cancelado_em ? { fim: `Cancelado por ${porQuem(a.cancelado_por)}` } : { naAgenda: true };
+  return m.encerrado_em ? { fim: `${m.encerrado_por === m.de ? 'Cancelado' : 'Recusado'} por ${porQuem(m.encerrado_por)}` } : orcValido(m.orcamento) && jaPassou(m.orcamento.data, m.orcamento.hora) === 'dia' ? { venceu: true } : { aberto: true };
+}
+// Marcar, aceitar e mandar orçamento: dia que passou não vai; hora que passou e horário já ocupado perguntam antes. menos: o serviço que está sendo mudado.
+function horarioServe(data, hora, menos) {
+  const p = jaPassou(data, hora), junto = naMesmaHora(D.agenda, data, hora, menos);
+  if (p === 'dia') { avisar('Esse dia já passou. Escolha de hoje em diante.'); return false; }
+  const porque = [p && `Hoje, ${hora} já passou.`, junto.length && `Você já tem ${junto.map(a => `${a.servico} com ${comQuem(a)}`).join(' e ')} nesse dia, às ${hora}.`].filter(Boolean);
+  return !porque.length || confirm(`${porque.join(' ')} Continuar mesmo assim?`);
+}
+function bolhaOrc(m) {
   const o = m.orcamento, meu = m.de === U.id;
   if (!orcValido(o)) return '';
+  const e = estadoOrc(m);
   return `<article class="orc ${meu ? 'orc-eu' : ''}"><header>${ic('receipt-text')}Orçamento</header>
     <p class="orc-servico">${esc(o.servico)}</p>
     <dl><div><dt>Dia</dt><dd>${esc(dataCurta(o.data))}, ${esc(o.hora)}</dd></div><div><dt>Valor</dt><dd class="orc-valor">${reais(Number(o.valor))}</dd></div></dl>
-    ${o.pago ? `<p class="orc-pago">${ic('circle-check')}Pago · está na agenda</p>`
-      : meu || souPro ? '<p class="orc-espera">Esperando o cliente aceitar e pagar</p>'
-      : `<a class="btn" href="#pagar/${m.id}">Aceitar e pagar</a>`}</article>`;
+    ${e.naAgenda ? `<p class="orc-pago">${ic('circle-check')}Combinado · está na agenda</p><p class="orc-espera">O pagamento é direto ${meu ? `de ${primeiroNome(m.para)} para você` : `com ${primeiroNome(m.de)}`}.</p>`
+      : e.fim ? `<p class="orc-espera">${e.fim}</p>`
+      : e.venceu ? `<p class="orc-espera">Venceu: esse dia já passou.${meu ? ' Mande outro com um novo dia.' : ''}</p>${meu ? '' : `<button type="button" class="btn btn-claro" data-rapida="${esc(`O orçamento de ${o.servico} venceu. Pode mandar outro, com um novo dia?`)}">Pedir outro</button>`}`
+      : meu ? `<p class="orc-espera">Esperando ${primeiroNome(m.para)} aceitar</p><button type="button" class="btn btn-claro" data-encerrar="${esc(m.id)}">Cancelar orçamento</button>`
+      : `<a class="btn" href="#pagar/${m.id}">Aceitar</a><button type="button" class="btn btn-claro" data-encerrar="${esc(m.id)}">Recusar</button>`}</article>`;
 }
 const bolhaAudio = m => `<div class="msg msg-audio ${m.de === U.id ? 'msg-eu' : ''}"><div class="audio">
   <button class="audio-play" type="button" data-audio="${esc(m.id)}" data-path="${esc(m.audio_path)}" data-dur="${m.dur}" aria-label="Ouvir áudio de ${mmss(m.dur)}">${ic('play')}</button>
   <span class="audio-barra"><span class="audio-feito"></span></span><span class="audio-tempo">${mmss(m.dur)}</span></div><small>${esc(horaDe(m.criado))}</small></div>`;
+
+// Áudio que ainda não chegou ao banco: fica no fim da conversa até ir, ou até a pessoa descartar.
+let audiosPresos = []; // [{ id, para, blob, path, dur, criado, subiu, falhou }]; shortcut: só na memória, como o rascunho; some se o app for fechado
+const bolhaPresa = a => `<div class="audio-preso">${bolhaAudio({ id: a.id, audio_path: a.path, dur: a.dur, de: U.id, criado: a.criado })}
+  ${a.falhou ? `<p>Não foi enviado</p><div><button type="button" class="btn btn-mini" data-audio-de-novo="${esc(a.id)}">Tentar de novo</button><button type="button" class="btn btn-claro btn-mini" data-audio-descartar="${esc(a.id)}">Descartar</button></div>` : '<p>Enviando…</p>'}</div>`;
 
 // Foto e vídeo do chat: arquivo privado, aberto com link assinado; o banco só assina para as duas pessoas da conversa.
 function bolhaMidia(m) {
@@ -742,20 +801,21 @@ function telaChat(id) {
   if (!U) return precisaEntrar('Conversa', 'Entre na sua conta para mandar mensagem.');
   const outro = pessoa(id);
   if (!outro || id === U.id) return D.pronto ? cabeca('Conversa', { voltar: '#chat' }) + vazio('message-circle', 'Conversa não encontrada.') : carregando('Conversa');
-  const souPro = modo() === 'profissional', ms = conversaCom(id);
+  const souPro = modo() === 'profissional', ms = conversaCom(id), presos = audiosPresos.filter(a => a.para === id);
+  let dia = ''; const separa = m => { const antes = dia; dia = diaDaConversa(m.criado); return dia === antes ? '' : `<p class="dia-chat">${dia}</p>`; };
   marcarLidas(id);
   return `<header class="cabeca cabeca-chat"><div class="cabeca-linha"><a class="cabeca-voltar" href="#chat" aria-label="Voltar para conversas">${ic('arrow-left')}</a>
       <a class="chat-quem" ${outro.papel === 'profissional' ? `href="#prof/${id}"` : ''}><span class="avatar-online">${retrato(outro, 40)}</span><span><strong>${esc(outro.nome)}</strong><small>${esc(outro.oficio)} · ${esc(outro.bairro)}</small></span></a>
       <span class="chat-ics">${outro.whatsapp ? `<a class="cabeca-icbt" href="${esc(linkWhatsapp(outro.whatsapp, OLA_WHATS))}" target="_blank" rel="noopener" aria-label="Chamar no WhatsApp">${ic('phone')}</a>`
         : `<button class="cabeca-icbt" data-ligar aria-label="Ligar">${ic('phone')}</button>`}<button class="cabeca-icbt" data-menu-pessoa="${esc(id)}" aria-haspopup="dialog" aria-label="Mais opções da conversa">${ic('ellipsis-vertical')}</button></span></div></header>
-    <div class="chat-corpo"><p class="chat-aviso">${ic('wallet')}${souPro ? 'Mande o orçamento aqui. O cliente paga pelo app e o serviço entra na agenda de vocês dois.' : 'O orçamento chega aqui na conversa e você paga pelo app, com Pix ou cartão.'}</p>
-    <div class="mensagens" id="mensagens">${ms.length ? ms.map(m => m.tipo === 'orcamento' ? bolhaOrc(m, souPro)
+    <div class="chat-corpo"><p class="chat-aviso">${ic('wallet')}${souPro ? 'Mande o orçamento aqui. Quando a outra pessoa aceita, o serviço entra na agenda de vocês dois.' : 'O orçamento chega aqui na conversa. Você aceita ou recusa, e o pagamento é direto com o profissional.'} Foto e vídeo: até 20 MB.</p>
+    <div class="mensagens" id="mensagens">${ms.length ? ms.map(m => separa(m) + (m.tipo === 'orcamento' ? bolhaOrc(m)
       : m.tipo === 'audio' ? bolhaAudio(m) : m.midia_path ? bolhaMidia(m)
-      : `<div class="msg ${m.de === U.id ? 'msg-eu' : ''}">${m.story ? citaStory(m) : ''}${esc(m.texto)}<small>${esc(horaDe(m.criado))}</small></div>`).join('') : '<p class="vazio">Diga o que você precisa. A resposta chega aqui.</p>'}</div>
+      : `<div class="msg ${m.de === U.id ? 'msg-eu' : ''}">${m.story ? citaStory(m) : ''}${esc(m.texto)}<small>${esc(horaDe(m.criado))}</small></div>`)).join('') : presos.length ? '' : '<p class="vazio">Diga o que você precisa. A resposta chega aqui.</p>'}${presos.map(bolhaPresa).join('')}</div>
     ${!souPro && !ms.some(m => m.de === U.id) ? `<div class="rapidas" aria-label="Mensagens prontas">${['Quero um orçamento', 'Tem horário esta semana?', 'Quanto fica a visita?'].map(t => `<button class="chip chip-bt" data-rapida="${t}">${t}</button>`).join('')}</div>` : ''}
     ${souPro ? `<div class="orc-novo"><button class="btn btn-claro" data-acao="orc-abrir" aria-expanded="${orcAberto}">${ic('receipt-text')}Mandar orçamento</button>
       ${orcAberto ? `<form id="form-orc" class="form cartao"><label>Serviço<input name="servico" required maxlength="120" placeholder="Ex.: conserto do fogão"></label>
-        <div class="linha-2"><label>Dia<input name="data" type="date" required value="${hojeISO(1)}"></label><label>Hora<input name="hora" type="time" required value="14:00"></label></div>
+        <div class="linha-2"><label>Dia<input name="data" type="date" required min="${hojeISO()}" value="${hojeISO(1)}"></label><label>Hora<input name="hora" type="time" required value="14:00"></label></div>
         <label>Valor<input name="valor" type="text" inputmode="decimal" autocomplete="off" maxlength="18" data-dinheiro required placeholder="R$ 0,00"></label>
         <button class="btn" type="submit">Mandar para ${esc(outro.nome.split(' ')[0])}</button></form>` : ''}</div>` : ''}</div>
     ${gravando?.id === id ? `<div class="chat-form chat-gravando" role="group" aria-label="Gravando áudio"><button class="btn btn-redondo btn-claro" type="button" data-acao="grav-cancelar" aria-label="Apagar áudio">${ic('trash-2')}</button>
@@ -771,32 +831,53 @@ function marcarLidas(id) {
   sb.from('mensagens').update({ lida: true }).in('id', novas.map(m => m.id)).then(); // sem o then o pedido não sai
 }
 
-// Com o aviso ligado, o app escolhe o número da mensagem para dizer ao servidor qual avisar. Navegador antigo, sem randomUUID: manda sem avisar.
-const novoId = () => AVISO_NO_CELULAR ? crypto.randomUUID?.() : null;
-async function mandar(para, campos) {
-  const id = novoId(), { error } = await sb.from('mensagens').insert({ ...(id && { id }), de: U.id, para, ...campos });
+// O app escolhe o número da linha: a segunda tentativa do mesmo envio leva o mesmo número, e o banco não grava duas vezes quando só a resposta se perdeu.
+// O número também diz ao servidor qual mensagem avisar no celular. Navegador antigo, sem randomUUID: grava com o número do banco.
+const semResposta = e => !/^(\w{5}|PGRST\d+)$/.test(e.code || ''); // o banco responde com código; sem código, foi a rede
+let incerto = null; // { chave, id } do último envio que ficou sem resposta
+async function gravar(tabela, linha) {
+  const chave = JSON.stringify([tabela, linha]), id = linha.id ?? (incerto?.chave === chave ? incerto.id : crypto.randomUUID?.()); // linha.id: áudio, foto e vídeo guardam o número deles
+  const { error } = await sb.from(tabela).insert({ ...linha, ...(id && { id }) });
+  const falhou = error && !((linha.id || incerto?.id === id) && error.code === '23505') ? error : null; // 23505 na segunda tentativa: a primeira tinha chegado
+  incerto = falhou && semResposta(falhou) ? { chave, id } : null;
+  return { error: falhou, id };
+}
+async function mandar(para, campos, gravou) {
+  const { error, id } = await gravar('mensagens', { de: U.id, para, ...campos });
   if (error) { avisar(traduz(error)); return false; }
-  avisarNoCelular('mensagem', id);
+  gravou?.(); avisarNoCelular('mensagem', id);
   await atualizar(); return true;
 }
 
-// A pessoa vê a foto ou o vídeo antes de mandar.
+// Navegador antigo, sem randomUUID: o mesmo formato, montado à mão.
+const numeroNovo = () => crypto.randomUUID?.() ?? '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
+// Sobe um arquivo privado; devolve se está lá. Tentar de novo usa o mesmo caminho: "já existe" quer dizer que a primeira vez tinha chegado.
+async function subir(balde, path, arq, mais) { const { error } = await sb.storage.from(balde).upload(path, arq, { contentType: arq.type, ...mais }); return !error || /already exists|duplicate/i.test(error.message); }
+// A pessoa vê a foto ou o vídeo antes de mandar. A folha só fecha quando gravou: se falhar, a prévia continua e o mesmo botão tenta de novo.
+const grandeDemais = f => { const video = f.type.startsWith('video/'); if (f.size <= LIMITE_ARQUIVO) return false;
+  avisar(`${video ? 'Este vídeo' : 'Esta foto'} tem ${virgula(Math.ceil(f.size / 1024 / 1024 * 10) / 10)} MB, e cabem até 20 MB. Escolha ${video ? 'um mais curto' : 'outra'}.`); return true; };
+async function enviarDaFolha(b, enviar) {
+  const a = anexo; if (!a) return;
+  b.disabled = true; b.textContent = 'Enviando…';
+  try { await enviar(a); }
+  finally { if (a === anexo) { b.disabled = false; b.innerHTML = `${ic('rotate-ccw')}Tentar de novo`; } } // gravou ou desistiu: a folha já fechou
+}
+const naoFoi = () => avisar('Não deu para enviar. Confira a internet e toque em “Tentar de novo”.');
 const previaAnexo = (f, url) => `<div class="folha-previa">${f.type.startsWith('video/') ? `<video src="${url}" controls playsinline></video>` : `<img src="${url}" alt="Foto escolhida">`}</div>`;
 let anexo = null; // { f, url, para }
 function escolherAnexo(f) {
   if (!/^(image|video)\//.test(f.type)) return avisar('Escolha uma foto ou um vídeo.');
-  if (f.size > LIMITE_ARQUIVO) return avisar('Arquivo grande demais: até 20 MB.');
+  if (grandeDemais(f)) return;
   const para = location.hash.split('/')[1], url = URL.createObjectURL(f); anexo = { f, url, para };
   abrirFolha(`Mandar para ${esc(pessoa(para)?.nome.split(' ')[0] || 'a conversa')}`, `${previaAnexo(f, url)}
     <button type="button" class="btn btn-grande" data-acao="mandar-anexo">${ic('send')}Enviar</button>`);
 }
-async function mandarAnexo() {
-  const a = anexo; if (!a) return;
-  fecharFolha(); avisar('Enviando…');
-  const video = a.f.type.startsWith('video/'), arq = video ? a.f : await reduzirFoto(a.f, 1600).catch(() => a.f);
-  const path = `${U.id}/${Date.now()}.${extensao(arq)}`, up = await sb.storage.from('conversas').upload(path, arq, { contentType: arq.type });
-  if (up.error) return avisar('Não deu para enviar. Confira a internet.');
-  if (await mandar(a.para, { tipo: video ? 'video' : 'foto', midia_path: path })) avisar(video ? 'Vídeo enviado.' : 'Foto enviada.');
+async function mandarAnexo(a) {
+  const video = a.f.type.startsWith('video/'), arq = a.arq ??= video ? a.f : await reduzirFoto(a.f, 1600).catch(() => a.f);
+  a.id ??= numeroNovo(); a.path ??= `${U.id}/${Date.now()}.${extensao(arq)}`;
+  if (!(a.subiu ||= await subir('conversas', a.path, arq))) return naoFoi();
+  if (a !== anexo) return avisar('Envio cancelado.'); // fechou a prévia enquanto subia
+  if (await mandar(a.para, { id: a.id, tipo: video ? 'video' : 'foto', midia_path: a.path }, fecharFolha)) avisar(video ? 'Vídeo enviado.' : 'Foto enviada.');
 }
 
 // Áudio de verdade (parceira 14/12): o celular só abre o microfone em https (ou no localhost).
@@ -832,11 +913,18 @@ async function enviarAudio() {
   const tipo = (g.rec.mimeType || 'audio/webm').split(';')[0];
   const blob = new Blob(g.partes, { type: tipo });
   if (!blob.size) return avisar('O áudio saiu vazio. Segure um pouco mais e tente de novo.');
-  const path = `${U.id}/${Date.now()}.${tipo.includes('mp4') ? 'm4a' : tipo.includes('ogg') ? 'ogg' : 'webm'}`;
-  avisar('Enviando áudio…');
-  const up = await sb.storage.from('audios').upload(path, blob, { contentType: tipo });
-  if (up.error) return avisar('Não deu para enviar o áudio. Confira a internet.');
-  if (await mandar(g.id, { tipo: 'audio', audio_path: path, dur })) avisar('Áudio enviado.');
+  const path = `${U.id}/${Date.now()}.${tipo.includes('mp4') ? 'm4a' : tipo.includes('ogg') ? 'ogg' : 'webm'}`, a = { id: numeroNovo(), para: g.id, blob, path, dur, criado: new Date().toISOString() };
+  audiosPresos.push(a); D.audioUrl.set(path, URL.createObjectURL(blob)); // dá para ouvir antes de ir
+  await mandarAudio(a);
+}
+async function mandarAudio(a) {
+  a.falhou = false; render(); avisar('Enviando áudio…'); let foi = false;
+  try {
+    a.subiu ||= await subir('audios', a.path, a.blob);
+    if (!a.subiu) avisar('O áudio não foi enviado, mas está guardado na conversa.');
+    else foi = await mandar(a.para, { id: a.id, tipo: 'audio', audio_path: a.path, dur: a.dur }, () => { audiosPresos = audiosPresos.filter(x => x !== a); });
+  } finally { if (!foi) { a.falhou = true; render(); } }
+  if (foi) avisar('Áudio enviado.');
 }
 // O play guarda o estado fora da bolha: mensagem nova redesenha o chat e o áudio continua de onde estava.
 let tocando = null, relogioAudio = null;
@@ -870,65 +958,74 @@ function tocarAudio(b) {
 let formaPag = 'pix';
 const orcamentoDe = mid => D.msgs.find(m => m.id === mid && m.tipo === 'orcamento' && orcValido(m.orcamento));
 function telaPagar(mid) {
-  if (!U) return precisaEntrar('Pagar o serviço', 'Entre na sua conta para pagar.');
+  if (!U) return precisaEntrar('Orçamento', 'Entre na sua conta para ver o orçamento.');
   const m = orcamentoDe(mid), p = m && pessoa(m.de);
-  const topo = cabeca('Pagar o serviço', { voltar: m ? `#chat/${m.de}` : '#chat' });
+  const topo = cabeca('Orçamento', { voltar: m ? `#chat/${m.de}` : '#chat' });
   if (!m || !p || m.para !== U.id) return topo + vazio('wallet', D.pronto ? 'Orçamento não encontrado.' : 'Carregando…', '<a class="btn" href="#chat">Voltar ao chat</a>');
   const o = m.orcamento, valor = Number(o.valor);
-  if (o.pago) return topo + vazio('circle-check', 'Este serviço já foi pago e está na sua agenda.', '<a class="btn" href="#agenda">Ver agenda</a>');
+  const e = estadoOrc(m);
+  if (e.naAgenda) return topo + vazio('circle-check', 'Este serviço já está combinado e na sua agenda.', '<a class="btn" href="#agenda">Ver agenda</a>');
+  if (e.venceu) return topo + vazio('receipt-text', 'O dia deste orçamento já passou. Peça outro na conversa.', `<a class="btn" href="#chat/${m.de}">Voltar ao chat</a>`);
+  if (e.fim) return topo + vazio('receipt-text', `${e.fim}. Para fechar o serviço, peça outro orçamento.`, `<a class="btn" href="#chat/${m.de}">Voltar ao chat</a>`);
   const d = dividirPagamento(valor, PRECOS.taxaApp);
   return topo + `<div class="conteudo">
     <div class="cartao resumo-pag">${retrato(p, 52)}<div><strong>${esc(p.nome)} ${selo(p)}</strong><p>${esc(o.servico)}</p><small>${ic('calendar-days')}${esc(dataCurta(o.data))}, ${esc(o.hora)}</small></div><p class="resumo-total"><span>Total</span><b class="resumo-valor">${reais(valor)}</b></p></div>
-    <h2 class="titulo-secao">Como você quer pagar?</h2>
+    ${!PAGAR_SERVICO_NO_APP ? '' : `<h2 class="titulo-secao">Como você quer pagar?</h2>
     <div class="formas" role="radiogroup" aria-label="Forma de pagamento">
       ${[['pix', 'qr-code', 'Pix', 'Na hora'], ['cartao', 'credit-card', 'Cartão de crédito', 'Em até 3 vezes']].map(([f, i, t, s]) => `<button role="radio" aria-checked="${formaPag === f}" data-forma="${f}">${ic(i)}<strong>${t}</strong><small>${s}</small></button>`).join('')}</div>
     <p class="nota-pag">${formaPag === 'pix' ? 'Ao confirmar, aparece o QR Code do Pix para pagar no app do seu banco.' : 'O número do cartão é digitado na tela segura do banco, nunca no chat.'}</p>
     <section class="cartao divisao" aria-labelledby="t-div"><h2 id="t-div" class="titulo-secao">Para onde vai o dinheiro</h2><dl>
       <div><dt>Você paga</dt><dd>${reais(d.cliente)}</dd></div>
       <div><dt>${esc(p.nome.split(' ')[0])} recebe</dt><dd>${reais(d.profissional)}</dd></div>
-      <div><dt>ServiçosJá fica com</dt><dd>${reais(d.app)} <small>(${Math.round(PRECOS.taxaApp * 100)} % da parte do profissional)</small></dd></div></dl></section>
+      <div><dt>ServiçosJá fica com</dt><dd>${reais(d.app)} <small>(${Math.round(PRECOS.taxaApp * 100)} % da parte do profissional)</small></dd></div></dl></section>`}
     <form id="form-pagar" class="form" data-msg="${esc(m.id)}"><label>Endereço do serviço<input name="endereco" required maxlength="200" autocomplete="street-address" placeholder="Rua, número e bairro"></label>
-    <button class="btn btn-grande" type="submit">Pagar ${reais(valor)} · simulado</button></form>
-    <p class="nota-pag">Versão de teste: nada é cobrado. O serviço entra na agenda de vocês dois.</p></div>`;
+    <button class="btn btn-grande" type="submit">Aceitar o orçamento</button></form>
+    <p class="nota-pag">O serviço entra na agenda de vocês dois. O pagamento é direto com ${esc(p.nome.split(' ')[0])}: o app não cobra nada.</p></div>`;
 }
 
 // ---------- agenda (mês do Lovable dela, cartões do Figma dela) ----------
 let diaAgenda = hojeISO();
 let mesAgenda = null; // [ano, mês] mostrado; null = o mês do dia escolhido
+const comQuem = a => a.cliente_nome || nomeDe(a.cliente === U.id ? a.profissional : a.cliente) || 'Alguém';
+// a: o serviço anotado à mão que está sendo mudado; sem ele, um novo.
+const formAgenda = a => `<form id="${a ? 'form-mudar' : 'form-agenda'}" class="form cartao"><p class="form-titulo">${a ? 'Mudar este serviço' : 'Serviço combinado fora do app'}</p>
+        <label>Cliente<input name="cliente_nome" required maxlength="80" autocomplete="off" placeholder="Nome de quem contratou" value="${esc(a?.cliente_nome)}"></label>
+        <label>Serviço<input name="servico" required maxlength="120" placeholder="Ex.: troca de chuveiro" value="${esc(a?.servico)}"></label>
+        <div class="linha-2"><label>Dia<input name="data" type="date" required ${a ? '' : `min="${hojeISO()}"`} value="${a?.data || diaAgenda}"></label><label>Hora<input name="hora" type="time" required value="${a?.hora.slice(0, 5) || horaLivre(D.agenda, diaAgenda, '09:00')}"></label></div>
+        <label>Endereço<input name="endereco" required maxlength="200" placeholder="Rua, número e bairro" value="${esc(a?.endereco)}"></label>
+        <label>Valor<input name="valor" type="text" inputmode="decimal" autocomplete="off" maxlength="18" data-dinheiro required placeholder="R$ 0,00" value="${a ? centavos(a.valor) : ''}"></label>
+        <label>Observação<input name="nota" maxlength="500" placeholder="Opcional" value="${esc(a?.nota)}"></label>
+        <button class="btn" type="submit">${a ? 'Salvar mudança' : 'Marcar na agenda'}</button>${a ? '<button class="btn btn-claro" type="button" data-acao="ag-nao-mudar">Não mudar</button>' : ''}</form>`;
 function telaAgenda() {
   if (!U) return precisaEntrar('Agenda', 'Entre na sua conta para ver seus serviços marcados.');
   const ref = dataDeIso(diaAgenda), [ano, mes] = mesAgenda ?? [ref.getFullYear(), ref.getMonth()];
   const { vazios, dias } = gradeMes(ano, mes);
   const iso = d => isoLocal(new Date(ano, mes, d));
   const doDia = D.agenda.filter(a => a.data === diaAgenda).sort((a, b) => a.hora.localeCompare(b.hora));
+  const vem = doDia.some(a => !a.cancelado_em) ? [] : dePe(D.agenda).slice(0, 5), mudado = D.agenda.find(a => a.id === mudando);
   const nomeMes = new Date(ano, mes, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }).replace(/^./, c => c.toUpperCase());
   return cabeca('Agenda', { sub: nomeMes }) + `<div class="conteudo">
+    ${D.perdidos.map(s => `<p class="chat-aviso servico-perdido">${ic('calendar-days')}<span><strong>Serviço desmarcado:</strong> ${txtPerdido(s)}</span></p>`).join('')}
     <div class="calendario cartao"><div class="cal-mes"><button class="cal-nav" data-mes="-1" aria-label="Mês anterior">${ic('chevron-left')}</button><strong>${nomeMes}</strong><button class="cal-nav" data-mes="1" aria-label="Próximo mês">${ic('chevron-right')}</button></div>
       ${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(d => `<span class="cal-sem" aria-hidden="true">${d}</span>`).join('')}
       ${'<span></span>'.repeat(vazios)}
-      ${Array.from({ length: dias }, (_, i) => { const d = iso(i + 1), tem = D.agenda.some(a => a.data === d);
+      ${Array.from({ length: dias }, (_, i) => { const d = iso(i + 1), tem = D.agenda.some(a => a.data === d && !a.cancelado_em);
         return `<button class="cal-dia ${d === hojeISO() ? 'hoje' : ''}" data-dia="${d}" aria-pressed="${d === diaAgenda}" aria-label="dia ${i + 1}${tem ? ', com compromisso' : ''}">${i + 1}${tem ? '<span class="ponto" aria-hidden="true"></span>' : ''}</button>`; }).join('')}
     </div>
     ${modo() === 'profissional' ? `<div class="orc-novo ag-novo"><button class="btn btn-claro" data-acao="ag-abrir" aria-expanded="${agAberta}">${ic('calendar-check')}Marcar serviço</button>
-      ${agAberta ? `<form id="form-agenda" class="form cartao"><p class="form-titulo">Serviço combinado fora do app</p>
-        <label>Cliente<input name="cliente_nome" required maxlength="80" autocomplete="off" placeholder="Nome de quem contratou"></label>
-        <label>Serviço<input name="servico" required maxlength="120" placeholder="Ex.: troca de chuveiro"></label>
-        <div class="linha-2"><label>Dia<input name="data" type="date" required value="${diaAgenda}"></label><label>Hora<input name="hora" type="time" required value="09:00"></label></div>
-        <label>Endereço<input name="endereco" required maxlength="200" placeholder="Rua, número e bairro"></label>
-        <label>Valor<input name="valor" type="text" inputmode="decimal" autocomplete="off" maxlength="18" data-dinheiro required placeholder="R$ 0,00"></label>
-        <label>Observação<input name="nota" maxlength="500" placeholder="Opcional"></label>
-        <button class="btn" type="submit">Marcar na agenda</button></form>` : ''}</div>` : ''}
+      ${mudado ? formAgenda(mudado) : agAberta ? formAgenda() : ''}</div>` : ''}
     <h2 class="titulo-secao">Compromissos de ${dataDeIso(diaAgenda).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' })}</h2>
-    ${doDia.length ? doDia.map(a => { const contratei = a.cliente === U.id, com = a.cliente_nome || pessoa(contratei ? a.profissional : a.cliente)?.nome || 'Alguém';
-      return `<article class="compromisso"><div class="comp-topo"><span class="comp-hora">${ic('clock')}${esc(a.hora.slice(0, 5))}</span>
-        <span class="comp-acoes"><button class="comp-apagar" data-apagar="${esc(a.id)}" aria-label="Desmarcar">${ic('trash-2')}</button></span></div>
-      <p class="comp-quem">${ic('user')}<span><strong>${esc(com)}</strong><small>${esc(a.servico)}</small></span></p>
+    ${doDia.length ? doDia.map(a => { const contratei = a.cliente === U.id, outro = contratei ? a.profissional : a.cliente;
+      return `<article class="compromisso ${a.cancelado_em ? 'comp-fora' : ''}"><div class="comp-topo"><span class="comp-hora">${ic('clock')}${esc(a.hora.slice(0, 5))}</span>
+        ${a.cancelado_em ? `<strong>Cancelado por ${porQuem(a.cancelado_por)}</strong>` : `<span class="comp-acoes">${!a.cliente && modo() === 'profissional' ? `<button type="button" data-mudar="${esc(a.id)}" aria-label="Mudar">${ic('pencil')}</button>` : ''}<button class="comp-apagar" data-apagar="${esc(a.id)}" aria-label="Desmarcar">${ic('trash-2')}</button></span>`}</div>
+      <p class="comp-quem">${ic('user')}<span><strong>${esc(comQuem(a))}</strong><small>${esc(a.servico)}</small></span></p>
       <p class="comp-linha">${ic('map-pin')}${esc(a.endereco)}</p>
       <p class="comp-valor">${ic('dollar-sign')}${centavos(a.valor)}<span class="tag ${contratei ? 'tag-cliente' : ''}">${contratei ? 'Você contratou' : 'Você atende'}</span></p>
-      ${a.nota ? `<p class="comp-nota">${ic('file-text')}${esc(a.nota)}</p>` : ''}</article>`; }).join('')
-      : `<p class="vazio">Nada marcado neste dia. Serviço pago pelo chat entra aqui sozinho.</p>`}</div>`;
+      ${a.nota ? `<p class="comp-nota">${ic('file-text')}${esc(a.nota)}</p>` : ''}
+      ${a.cliente && pessoa(outro) && !a.cancelado_em && !jaPassou(a.data, a.hora) ? `<p class="comp-mudar">Para mudar o dia ou a hora, desmarque e ${contratei ? 'peça' : 'mande'} outro orçamento <a href="#chat/${esc(outro)}">na conversa</a>.</p>` : ''}</article>`; }).join('')
+      : `<p class="vazio">Nada marcado neste dia.${vem.length ? '' : ' O orçamento aceito no chat entra aqui sozinho.'}</p>`}${vem.length ? `<h2 class="titulo-secao">Próximos serviços</h2>${vem.map(a => `<button type="button" class="compromisso proximo" data-dia="${a.data}"><strong>${esc(dataCurta(a.data))}, ${esc(a.hora.slice(0, 5))}</strong><span>${esc(a.servico)}, com ${esc(comQuem(a))}</span></button>`).join('')}` : ''}</div>`;
 }
-let agAberta = false;
+let agAberta = false, mudando = null; // formulário de marcar aberto; id do serviço à mão que está sendo mudado
 
 // ---------- publicar ----------
 const OPCOES_PUB = () => [
@@ -942,14 +1039,18 @@ const OPCOES_PUB = () => [
 const pagamentoAvulso = (valor, oQue) => PIX_LIGADO
   ? `<p class="nota-pag">Custa ${centavos(valor)}, pago por Pix. ${oQue} assim que o pagamento é confirmado.</p><button class="btn btn-grande" type="submit">${ic('qr-code')}Pagar ${centavos(valor)} com Pix</button>`
   : `<p class="nota-pag">Vai custar ${centavos(valor)} por Pix. A cobrança ainda não está ligada nesta versão de teste, então por enquanto não dá para publicar.</p>`;
-let arquivoPub = null, previaPub = null; // arquivo escolhido na Nova Publicação
+let arquivoPub = null, previaPub = null, previaDe = ''; // arquivo escolhido na Nova Publicação, e em qual tela
 const MAX_FOTOS = 10, LIMITE_ARQUIVO = 20 * 1024 * 1024;
 let fotosPub = []; // [{ f, url, corte }]: as fotos do post, na ordem em que vão aparecer; corte = { f, url } da cortada (f fica inteira, para cortar de novo)
 const soltarFoto = x => [x, x.corte].forEach(y => y && URL.revokeObjectURL(y.url)), soltarFotos = () => { fotosPub.forEach(soltarFoto); fotosPub = []; };
+const soltarPrevia = () => { if (previaPub) URL.revokeObjectURL(previaPub); previaPub = null; arquivoPub = null; };
+// Publicou, ou trocou de conta: fotos, vídeo e textos da publicação saem. Só sair da tela não perde nada.
+function limparPub() { soltarFotos(); soltarPrevia(); [...rascunhos.keys()].forEach(k => /^#(publicar|anunciar)/.test(k) && rascunhos.delete(k)); }
+let subidas = null; // { arqs, urls }: publicação que ficou sem resposta; tentar de novo não sobe as fotos outra vez
 const opIcone = (i, cor) => `<span class="op-ic op-${cor}">${ic(i)}</span>`;
 function telaPublicar(tipo) {
   if (!U) return precisaEntrar('O que você quer publicar?', 'Entre na sua conta de profissional para publicar.');
-  const opStory = `<li><label>${opIcone('circle-plus', 'azul')}<span class="op-txt"><strong>Story</strong><small>Foto ou vídeo que some em 24 horas</small></span>${escolherArquivoStory('Escolher foto ou vídeo para o story')}</label></li>`;
+  const opStory = `<li><label>${opIcone('circle-plus', 'azul')}<span class="op-txt"><strong>Story</strong><small>Some em 24 horas. Vídeo de até ${STORY_SEG} segundos e 20 MB</small></span>${escolherArquivoStory('Escolher foto ou vídeo para o story')}</label></li>`;
   if (modo() !== 'profissional') return cabeca('O que você quer publicar?') + `<div class="conteudo"><ul class="opcoes-pub">${opStory}</ul></div>` + vazio('camera', 'Post, vídeo e oferta são para quem presta serviço.', '<button class="btn" data-modo="profissional">Sou profissional</button>');
   const op = OPCOES_PUB().find(o => o[0] === tipo);
   if (!op) return cabeca('O que você quer publicar?') + `<div class="conteudo">
@@ -995,29 +1096,57 @@ function telaNotificacoes() {
       return `<li class="notif ${nova ? 'notif-nova' : ''}"><span class="notif-av notif-curtida notif-lembrete" aria-hidden="true">${ic('calendar-check')}</span>
         <a class="notif-txt" data-acao="ver-hoje" href="#agenda"><p><strong>Hoje às ${esc(s.hora.slice(0, 5))}</strong> ${esc(s.servico)}${com ? `, com ${esc(com)}` : ''}</p><small>Lembrete do seu agendamento</small></a>
         <div class="notif-lado">${nova ? '<span class="ponto-novo" aria-label="não lida"></span>' : ''}</div></li>`; }
+    if (n.tipo === 'desmarcou') { const s = n.servico;
+      return `<li class="notif ${nova ? 'notif-nova' : ''}"><span class="notif-av notif-curtida notif-lembrete" aria-hidden="true">${ic('calendar-days')}</span>
+        <a class="notif-txt" href="${quem ? `#chat/${esc(quem.id)}` : '#agenda'}"><p><strong>${esc(quem?.nome || 'A outra pessoa')}</strong> desmarcou: ${esc(s.servico)}, ${esc(dataCurta(s.data))}, ${esc(s.hora.slice(0, 5))}</p><small>${esc(quando(n.criado))}</small></a>
+        <div class="notif-lado">${nova ? '<span class="ponto-novo" aria-label="não lida"></span>' : ''}</div></li>`; }
+    if (n.tipo === 'perdeu') return `<li class="notif ${nova ? 'notif-nova' : ''}"><span class="notif-av notif-curtida notif-lembrete" aria-hidden="true">${ic('calendar-days')}</span>
+        <a class="notif-txt" href="#agenda"><p><strong>Serviço desmarcado:</strong> ${txtPerdido(n.servico)}</p></a><div class="notif-lado">${nova ? '<span class="ponto-novo" aria-label="não lida"></span>' : ''}</div></li>`;
     if (!quem && n.tipo !== 'curtida') return '';
     const [icone, cor, txt] = { comentario: ['message-circle', 'b-verde', `${n.resposta ? 'respondeu você' : 'comentou'}: “${esc(n.texto)}”`], curtida: ['heart-cheio', 'b-vermelho', 'Seu post recebeu curtida nova'],
-      seguiu: ['user-plus', 'b-azul', 'começou a seguir você'], aviso: ['megaphone', 'b-laranja', esc(n.texto)] }[n.tipo];
+      seguiu: ['user-plus', 'b-azul', 'começou a seguir você'], aviso: ['megaphone', 'b-laranja', esc(n.texto)], avaliou: ['star-cheia', 'b-amarelo', `avaliou você: ${estrelas(n.nota)}`] }[n.tipo];
     // Aviso de prestador: a foto pequena fica à direita da mensagem, nunca embaixo (parceira 17/12 17:56).
     const mini = n.tipo === 'aviso' ? n.foto : post?.tipo === 'foto' ? midiaSegura(post.midia_url) : null;
     const corpo = `<p>${quem ? `<strong>${esc(quem.nome)}</strong> ` : ''}${txt}</p>${n.criado ? `<small>${n.tipo === 'aviso' ? 'Publicidade · ' : ''}${esc(quando(n.criado))}</small>` : ''}`;
     return `<li class="notif ${nova ? 'notif-nova' : ''} ${n.tipo === 'aviso' ? 'notif-aviso' : ''}">${quem ? `<a class="notif-av" href="#prof/${esc(quem.id)}" aria-label="Perfil de ${esc(quem.nome)}">${retrato(quem, 52)}<span class="notif-badge ${cor}">${ic(icone)}</span></a>`
         : `<span class="notif-av notif-curtida" aria-hidden="true">${ic(icone)}</span>`}
-      ${post ? `<a class="notif-txt" href="#post/${esc(post.id)}">${corpo}</a>` : `<div class="notif-txt">${corpo}</div>`}
+      ${post || n.tipo === 'avaliou' ? `<a class="notif-txt" href="${post ? `#post/${esc(post.id)}` : '#perfil'}">${corpo}</a>` : `<div class="notif-txt">${corpo}</div>`}
       <div class="notif-lado">${mini ? `<img class="notif-mini" src="${esc(mini)}" alt="">` : ''}${nova ? '<span class="ponto-novo" aria-label="não lida"></span>' : ''}</div></li>`;
   };
   const chats = chatNaoLidas(); lerEstadoAviso();
   return cabeca('Notificações')
     + (['desligado', 'iphone'].includes(estadoAviso) ? `<a class="chat-aviso" href="#config/avisos">${ic('bell')}Receba o aviso mesmo com o app fechado</a>` : '')
     + (chats ? `<p class="chat-aviso"><a href="#chat">${ic('message-circle')}Você tem mensagem nova de ${chats} pessoa${chats > 1 ? 's' : ''} no Chat</a></p>` : '')
-    + (lista.length ? `<ul class="lista-notif">${lista.map(linha).join('')}</ul>` : vazio('bell', 'Nada novo por aqui. Comentários, curtidas, seguidores, lembretes de serviço e avisos dos profissionais aparecem nesta tela.'));
+    + (lista.length ? `<ul class="lista-notif">${lista.map(linha).join('')}</ul>` : vazio('bell', 'Nada novo por aqui. Comentários, curtidas, seguidores, avaliações, lembretes de serviço, serviço desmarcado e avisos dos profissionais aparecem nesta tela.'));
 }
 
 // ---------- meu perfil e plano ----------
 let modoConta = 'criar', papelCadastro = 'cliente';
-const opcoesBairro = sel => Object.keys(BAIRROS).map(b => `<option ${b === sel ? 'selected' : ''}>${b}</option>`).join('');
+const LISTA_BAIRROS = Object.keys(BAIRROS).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+// Começa vazio: quem não mexesse ficaria no bairro errado, com a distância errada. O bairro que não está na lista a pessoa escreve.
+function campoBairro(atual = '') {
+  const outro = !!atual && !Object.hasOwn(BAIRROS, atual);
+  return `<label>Bairro<select name="bairro" required><option value="">Escolha o seu bairro</option>${LISTA_BAIRROS.map(b => `<option ${b === atual ? 'selected' : ''}>${b}</option>`).join('')}<option value="outro" ${outro ? 'selected' : ''}>Outro bairro</option></select></label>
+    <label id="outro-bairro">Qual bairro?<input name="bairro_outro" required minlength="2" maxlength="60" autocomplete="off" value="${outro ? esc(atual) : ''}"></label>`;
+}
+let senhaAVista = false; // some ao trocar de tela
+const campoSenha = (rotulo, nome, extra) => `<div class="campo-senha"><label>${rotulo}<input name="${nome}" type="${senhaAVista ? 'text' : 'password'}" required minlength="6" autocapitalize="none" spellcheck="false" ${extra}></label>
+  <button type="button" class="ver-senha" data-acao="ver-senha" aria-pressed="${senhaAVista}" aria-label="Ver o que foi digitado">${ic(senhaAVista ? 'eye-off' : 'eye')}</button></div>`;
+let catEscolhida = false; // a pessoa mexeu na categoria: o app para de sugerir
+let emailConfirmado = ''; // parece errado, mas a pessoa disse que é esse
+// Os avisos dentro do cadastro: categoria sugerida, "Qual bairro?" e "você quis dizer". Devolve o e-mail sugerido, se houver.
+function pintarCadastro() {
+  const outro = $('#outro-bairro'), dicaCat = $('#dica-cat'), caixa = $('#dica-email');
+  if (outro) { outro.hidden = outro.closest('form').bairro.value !== 'outro'; outro.firstElementChild.disabled = outro.hidden; }
+  if (dicaCat) { const f = dicaCat.closest('form'); dicaCat.hidden = catEscolhida || !f.cat.value || f.cat.value === (CAT_ANTIGA[U?.cat] || U?.cat); }
+  if (!caixa) return '';
+  const email = caixa.closest('form').email.value.trim(), certo = email !== emailConfirmado && emailCerto(email);
+  caixa.innerHTML = certo ? `<p>Você quis dizer <strong>${esc(certo)}</strong>?</p><button type="button" class="btn btn-mini" data-email-certo="${esc(certo)}">Sim, corrigir</button><button type="button" class="btn btn-claro btn-mini" data-acao="email-e-esse">Não, o meu está certo</button>` : '';
+  return certo;
+}
+const catDoPerfil = p => [CAT_ANTIGA[p.cat] || p.cat, categoriaDe(p.oficio)].find(id => CATEGORIAS.some(c => c.id === id)) || '';
 const camposProf = (p = {}) => `<label>O que você faz<input name="oficio" required maxlength="80" value="${esc(p.oficio || '')}" placeholder="Ex.: Eletricista residencial"></label>
-  <label>Categoria<select name="cat" required>${CATEGORIAS.map(c => `<option value="${c.id}" ${c.id === (CAT_ANTIGA[p.cat] || p.cat) ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></label>
+  <label>Categoria<select name="cat" required><option value="">Escolha a categoria</option>${CATEGORIAS.map(c => `<option value="${c.id}" ${c.id === catDoPerfil(p) ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select><small class="dica" id="dica-cat" hidden>Escolhida pelo que você escreveu. Se não for essa, troque.</small></label>
   <label>Preço a partir de<input name="a_partir" type="text" inputmode="decimal" autocomplete="off" maxlength="18" data-dinheiro value="${p.aPartir ? centavos(p.aPartir) : ''}" placeholder="R$ 0,00 (opcional)"></label>`;
 const escolhaPapel = () => `<label>Como vai usar<select name="papel"><option value="cliente">Quero contratar</option><option value="profissional" ${papelCadastro === 'profissional' ? 'selected' : ''}>Sou profissional</option></select></label>
   ${papelCadastro === 'profissional' ? camposProf() : ''}`;
@@ -1025,16 +1154,16 @@ function telaPerfil() {
   if (!D.sessaoLida) return carregando('Perfil');
   if (U?.semPerfil) return cabeca('Perfil') + `<div class="conteudo"><h2 class="titulo-secao">Falta pouco</h2><p class="sub">Sua conta (${esc(U.email)}) está criada. Complete o cadastro.</p>
     <form id="form-completar" class="form"><div class="cartao"><label>Seu nome<input name="nome" required minlength="2" maxlength="80" autocomplete="name"></label>
-      <label>Bairro<select name="bairro">${opcoesBairro('Centro')}</select></label>${escolhaPapel()}</div><button class="btn btn-grande" type="submit">Salvar</button></form>
+      ${campoBairro()}${escolhaPapel()}</div><button class="btn btn-grande" type="submit">Salvar</button></form>
     <button class="btn btn-texto" data-acao="sair">${ic('log-out')}Sair</button><a class="btn btn-texto btn-perigo" href="#config/apagar">Apagar conta</a></div>`;
   if (!U) {
     const criar = modoConta === 'criar';
     return cabeca('Perfil') + `<div class="conteudo"><div class="abas" role="group" aria-label="Conta">${[['criar', 'Criar conta'], ['entrar', 'Já tenho conta']].map(([m, t]) => `<button data-conta="${m}" aria-pressed="${modoConta === m}">${t}</button>`).join('')}</div>
     <form id="form-conta" class="form"><div class="cartao">
-      <label>E-mail<input name="email" type="email" required autocomplete="email" inputmode="email"></label>
-      <label>Senha<input name="senha" type="password" required minlength="6" autocomplete="${criar ? 'new-password' : 'current-password'}" placeholder="${criar ? 'Pelo menos 6 caracteres' : ''}"></label>
+      <label>E-mail<input name="email" type="email" required autocomplete="email" inputmode="email"></label>${criar ? '<div class="dica-email" id="dica-email" role="status"></div>' : ''}
+      ${campoSenha('Senha', 'senha', `autocomplete="${criar ? 'new-password' : 'current-password'}" placeholder="${criar ? 'Pelo menos 6 caracteres' : ''}"`)}
       ${criar ? `<label>Seu nome<input name="nome" required minlength="2" maxlength="80" autocomplete="name" placeholder="Maria Aparecida"></label>
-      <label>Bairro<select name="bairro">${opcoesBairro('Centro')}</select></label>${escolhaPapel()}
+      ${campoBairro()}${escolhaPapel()}
       <label class="aceite"><input type="checkbox" name="aceite" required><span>Li e aceito os termos de uso e a política de privacidade</span></label>
       <p class="nota-pag">Leia os <a href="#termos" target="_blank" rel="noopener">Termos de uso</a> e a <a href="#privacidade" target="_blank" rel="noopener">Política de privacidade</a> (abrem em outra aba).</p>` : ''}</div>
       <button class="btn btn-grande" type="submit">${criar ? 'Criar conta' : 'Entrar'}</button></form>
@@ -1043,14 +1172,15 @@ function telaPerfil() {
   }
   const me = eu(), chave = `pessoa:${U.id}`, total = ch => D.listas.get(ch)?.total ?? 0;
   return perfilTopo(me, {
-    meu: true, capa: capaDe(me, chave),
+    meu: true, capa: capaDe(me, chave), nota: modo() === 'profissional' ? `<p class="perfil-nota">${estrela(me)} <span>${contaAvaliacoes(me)}</span></p>` : '',
     local: `<span>${ic('map-pin')}${esc(U.bairro)} · Uberlândia</span>`,
     botao: modo() === 'profissional' ? `<a class="btn btn-grande" href="#publicar">${ic('plus')}Publicar trabalho</a>` : `<a class="btn btn-grande" href="#servicos">${ic('search')}Procurar serviço</a>`,
-    numeros: modo() === 'profissional' ? [['Publicações', total(chave)], ['Seguidores', D.seguindo.filter(s => s.seguido === U.id).length], ['Seguindo', D.seguindo.filter(s => s.seguidor === U.id).length], ['Trabalhos', D.agenda.filter(a => a.profissional === U.id).length]] : null,
-  }) + (me.bio ? bioDe(me) : '<p class="perfil-bio"><a href="#config/dados">Escreva a sua bio</a></p>') + `<div class="alternar" role="radiogroup" aria-label="Como você usa o app">${alternar()}</div>
+    numeros: modo() === 'profissional' ? [['Publicações', total(chave)], ['Seguidores', D.seguindo.filter(s => s.seguido === U.id).length], ['Seguindo', D.seguindo.filter(s => s.seguidor === U.id).length], ['Trabalhos', D.agenda.filter(a => a.profissional === U.id && !a.cancelado_em).length]] : null,
+  }) + (me.bio ? bioDe(me) : '<p class="perfil-bio"><a href="#config/dados">Escreva a sua bio</a></p>') + `<div class="alternar" role="radiogroup" aria-label="Como você usa o app">${alternar()}</div>${modo() === 'cliente' && U.oficio ? `<p class="chat-aviso fora-da-busca">${ic('eye-off')}<span>Os clientes não acham você na busca agora. Para voltar, toque em “Sou profissional”.</span></p>` : ''}
     <section class="bloco"><h2 class="bloco-titulo">Acesso Rápido</h2><div class="acesso">
       ${[['heart', 'Favoritos', total('favoritos'), '#favoritos'], ['history', 'Histórico', D.buscas?.length, '#historico'], ['bookmark', 'Salvos', total('salvos'), '#salvos'], ['message-circle', 'Comentários', D.meusComs?.total, '#comentarios']].map(([i, t, n, h]) => `<a href="${h}"><span class="acesso-ic">${ic(i)}${n ? `<span class="menu-conta">${n}</span>` : ''}</span>${t}</a>`).join('')}</div></section>
-    ${modo() === 'profissional' ? `<section class="bloco"><h2 class="bloco-titulo">${ic('briefcase')}Portfólio</h2>${portfolio(chave, 'Você ainda não publicou. <a href="#publicar">Publicar agora</a>')}</section>` : ''}`;
+    ${modo() === 'profissional' ? `<section class="bloco"><h2 class="bloco-titulo">${ic('briefcase')}Portfólio</h2>${portfolio(chave, 'Você ainda não publicou. <a href="#publicar">Publicar agora</a>')}</section>
+    <section class="bloco"><h2 class="bloco-titulo">${ic('star-cheia', 'estrela')}Avaliações (${me.avaliacoes})</h2>${listaAvaliacoes(D.avaliacoes.filter(a => a.profissional === U.id), 'Ninguém avaliou você ainda. O cliente avalia depois do serviço marcado pelo app.')}</section>` : ''}`;
 }
 const alternar = () => `<button role="radio" aria-checked="${modo() === 'cliente'}" data-modo="cliente">Quero contratar</button>
   <button role="radio" aria-checked="${modo() === 'profissional'}" data-modo="profissional">Sou profissional</button>`;
@@ -1066,8 +1196,8 @@ function telaEsqueci() {
 function telaNovaSenha() {
   if (!U) return D.sessaoLida ? precisaEntrar('Senha nova', 'Entre na sua conta para trocar a senha.') : carregando('Senha nova', '#perfil');
   return cabeca('Senha nova', { voltar: '#config' }) + `<form id="form-senha" class="form conteudo"><p class="sub">Escolha a senha nova da conta ${esc(U.email)}.</p><div class="cartao">
-    <label>Senha nova<input name="senha" type="password" required minlength="6" autocomplete="new-password" placeholder="Pelo menos 6 caracteres"></label>
-    <label>Repita a senha nova<input name="repete" type="password" required minlength="6" autocomplete="new-password"></label></div><button class="btn btn-grande" type="submit">Salvar senha</button></form>`;
+    ${campoSenha('Senha nova', 'senha', 'autocomplete="new-password" placeholder="Pelo menos 6 caracteres"')}
+    ${campoSenha('Repita a senha nova', 'repete', 'autocomplete="new-password"')}</div><button class="btn btn-grande" type="submit">Salvar senha</button></form>`;
 }
 
 // ---------- aviso no celular (item 55) ----------
@@ -1109,17 +1239,21 @@ function telaConfig(arg) {
   if (!U) return D.sessaoLida ? precisaEntrar(titulo, 'Entre na sua conta para abrir as configurações.') : carregando(titulo, '#perfil');
   if (arg === 'dados') return cabeca(titulo, { voltar: '#config', sub: prof ? 'Aparecem no seu perfil e na busca' : 'Aparecem no seu perfil' }) + `<form id="form-dados" class="form conteudo"><div class="cartao"><label>Seu nome<input name="nome" required minlength="2" maxlength="80" value="${esc(U.nome)}"></label>
         <label>Bio<textarea name="bio" rows="4" maxlength="300" placeholder="${prof ? 'Ex.: Pinto casas há 12 anos. Atendo aos sábados e deixo tudo limpo.' : 'Conte um pouco sobre você'}">${esc(U.bio || '')}</textarea><small class="dica">Até 300 letras. Fica embaixo do seu nome, no perfil.</small></label>
-        <label>Bairro<select name="bairro">${opcoesBairro(U.bairro)}</select></label>${prof ? camposProf(eu()) : ''}
+        ${campoBairro(U.bairro)}${prof ? camposProf(eu()) : ''}
         ${prof && bancoFase2 ? `<label>WhatsApp (opcional)<input name="whatsapp" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" value="${esc(U.whatsapp ? U.whatsapp.slice(2) : '')}" placeholder="(34) 99999-1234">
           <small class="dica">Fica visível para quem abrir o seu perfil. Deixe vazio para não mostrar.</small></label>` : ''}${prof && D.palavras ? campoPalavras() : ''}</div><button class="btn btn-grande" type="submit">Salvar</button></form>`;
   if (arg === 'avisos' && AVISO_NO_CELULAR) return cabeca(titulo, { voltar: '#config' }) + telaAvisos();
   if (arg === 'bloqueados') return cabeca(titulo, { voltar: '#config' }) + (!D.bloqueados ? '<p class="vazio">Carregando…</p>' : !D.bloqueados.length ? vazio('ban', 'Você não bloqueou ninguém. Para bloquear, toque nos três pontinhos do post, do perfil ou da conversa.')
     : `<ul class="lista-bloq">${D.bloqueados.map(b => `<li>${retrato({ id: b.id, nome: b.nome, foto: midiaSegura(b.foto_url) }, 48)}<strong>${esc(b.nome)}</strong><button type="button" class="btn btn-claro btn-mini" data-desbloquear="${esc(b.id)}">Desbloquear</button></li>`).join('')}</ul>`);
-  if (arg === 'apagar') return cabeca(titulo, { voltar: U.semPerfil ? '#perfil' : '#config' }) + `<form id="form-apagar" class="form conteudo"><div class="cartao"><p><strong>Isto não tem volta.</strong></p>
+  const linhaServico = (a, com) => `<li>${esc(a.servico)}${com ? ` com ${esc(comQuem(a))}` : ''}, ${esc(dataCurta(a.data))}, ${esc(a.hora.slice(0, 5))}</li>`;
+  if (arg === 'apagar') { if (!D.pronto) return carregando(titulo, '#config'); // sem a agenda lida, a tela esconderia o serviço marcado
+    const m = dePe(D.agenda).filter(a => a.cliente), um = m.length === 1; return cabeca(titulo, { voltar: U.semPerfil ? '#perfil' : '#config' }) + `<form id="form-apagar" class="form conteudo"><div class="cartao"><p><strong>Isto não tem volta.</strong></p>
+      ${m.length ? `<div class="marcados"><p><strong>Você tem ${um ? '1 serviço marcado' : `${m.length} serviços marcados`}:</strong></p><ul>${m.slice(0, 5).map(a => linhaServico(a, true)).join('')}${m.length > 5 ? `<li>e mais ${m.length - 5}, na <a href="#agenda">Agenda</a></li>` : ''}</ul>
+      <p>${D.fase11 ? `${um ? 'Ele sai' : 'Eles saem'} da agenda, e a outra pessoa recebe um aviso só com o serviço, o dia e a hora.` : `${um ? 'Ele sai' : 'Eles saem'} da agenda sem aviso para a outra pessoa. Antes de apagar, desmarque e combine com ela pelo chat.`}</p></div>` : ''}
       <p>Saem do ar o seu perfil, os posts, os stories, os comentários, as curtidas, a agenda, as avaliações, as suas palavras de busca e o histórico de pesquisas. As conversas somem também para quem falou com você. Se você tem plano, ele acaba agora.</p>
       <p>Ficam guardados, sem o seu nome, o registro dos pagamentos, porque a lei pede, e as denúncias que você fez.</p>
       <label>Para confirmar, escreva APAGAR<input name="confirma" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="10"></label></div>
-      <button class="btn btn-grande btn-perigo-cheio" type="submit">${ic('trash-2')}Apagar minha conta</button><a class="btn btn-claro btn-grande" href="${U.semPerfil ? '#perfil' : '#config'}">Não apagar</a><p class="nota-pag">Conta: ${esc(U.email)}</p></form>`;
+      <button class="btn btn-grande btn-perigo-cheio" type="submit">${ic('trash-2')}Apagar minha conta</button><a class="btn btn-claro btn-grande" href="${U.semPerfil ? '#perfil' : '#config'}">Não apagar</a><p class="nota-pag">Conta: ${esc(U.email)}</p></form>`; }
   const linhas = [
     ['config/dados', 'pencil', 'Seus dados'], ...(prof ? [['painel', 'trending-up', `Painel${ehPro() ? '' : ' · Pro'}`]] : []),
     ['planos', 'crown', assina() ? `Plano ${NOME_PLANO[U.plano]} ativo` : 'Planos'], ['anunciar', 'megaphone', 'Anunciar no ServiçosJá'],
@@ -1250,7 +1384,7 @@ async function gerarPix(pedido) {
 async function chegouPix(status) {
   if (!pix || status === pix.estado || !['paga', 'vencida', 'estornada'].includes(status)) return;
   mudarPix({ ...pix, estado: status });
-  if (status === 'paga') { U = await quemEsta() ?? U; await atualizar(); }
+  if (status === 'paga') { U = await quemEsta().catch(() => U) ?? U; await atualizar(); }
 }
 // Pergunta ao Mercado Pago pela função (o aviso pode atrasar ou o Pix pode ter vencido).
 async function conferirPix(calado) {
@@ -1347,12 +1481,14 @@ function telaTexto(qual) {
 // ---------- folha que sobe de baixo: três pontinhos, compartilhar, denunciar, bloquear, editar ----------
 const folha = $('#folha');
 const linkDe = rota => `${location.origin}${location.pathname}#${rota}`;
+const casaDoAviso = () => folha.open ? folha : document.body;
 function abrirFolha(titulo, corpo) {
+  document.body.append($('#aviso')); // a troca do conteúdo o levaria junto
   folha.innerHTML = `<div class="folha-caixa"><header><h2 id="folha-titulo">${titulo}</h2><button type="button" class="folha-x" data-acao="fechar-folha" aria-label="Fechar">${ic('x')}</button></header>${corpo}</div>`;
   if (!folha.open) folha.showModal();
 }
 const fecharFolha = () => { if (folha.open) folha.close(); };
-folha.addEventListener('close', () => { if (folha.open) return; /* o evento chega depois: outra folha já abriu */ folha.innerHTML = ''; if (anexo) { URL.revokeObjectURL(anexo.url); anexo = null; } });
+folha.addEventListener('close', () => { if (folha.open) return; /* o evento chega depois: outra folha já abriu */ document.body.append($('#aviso')); folha.innerHTML = ''; if (anexo) { URL.revokeObjectURL(anexo.url); anexo = null; } });
 folha.addEventListener('click', e => { if (e.target === folha) fecharFolha(); }); // tocou fora
 // ---------- corte da foto: o mesmo quadro no story, na publicação, na capa e na foto de perfil ----------
 // Capa e foto de perfil têm forma certa (app.css, .corte-<tipo>): a foto anda atrás do quadro. Story e publicação têm corte livre: a pessoa puxa as bordas.
@@ -1375,7 +1511,7 @@ function abrirCorte(f, tipo, { titulo, botao, embaixo, usar, inteira, nota, falh
 // nota: o que a pessoa precisa saber; vai dentro da folha, porque o aviso ficaria atrás dela.
 function cortarFotos(fila, nota = '', i = 0) {
   const x = fila[i], segue = nota => cortarFotos(fila, nota, i + 1);
-  if (!fotosPub.includes(x)) return nota && avisar(nota); // acabou, ou a pessoa já saiu da publicação
+  if (!fotosPub.includes(x) || rotaAtual()[0] !== 'publicar') return nota && avisar(nota); // acabou, ou a pessoa já saiu da publicação
   abrirCorte(x.f, 'post', { titulo: `Cortar a foto${fila.length > 1 ? ` ${i + 1} de ${fila.length}` : ''}`, botao: 'Usar assim', inteira: true, nota, usar: async area => {
     const f = area && await fotoPronta(x.f, 1600, area); if (area && !f) return;
     if (x.corte) URL.revokeObjectURL(x.corte.url);
@@ -1390,7 +1526,8 @@ function escolherDoPerfil(f, qual) {
     embaixo: `<div class="corte-perfil">${retrato(me, 102)}<strong>${esc(me.nome)}</strong><small>É assim que a capa aparece no seu perfil.</small></div>` });
 }
 const opcoes = linhas => `<ul class="folha-opcoes">${linhas.map(([icone, nome, dados, perigo]) => `<li><button type="button" class="${perigo ? 'perigo' : ''}" ${dados}>${ic(icone)}${nome}</button></li>`).join('')}</ul>`;
-const primeiroNome = id => esc(pessoa(id)?.nome.split(' ')[0] || 'esta pessoa');
+const nomeDe = id => pessoa(id)?.nome || D.bloqueados?.find(b => b.id === id)?.nome; // quem foi bloqueado some da lista de pessoas, mas o serviço marcado com ele não
+const nomeCurto = id => nomeDe(id)?.split(' ')[0] || 'esta pessoa', primeiroNome = id => esc(nomeCurto(id)); // nomeCurto: para o confirm(), que mostra o texto como ele é
 function menuPost(p) {
   const id = esc(p.id);
   abrirFolha('Opções do post', opcoes(p.prof === U?.id
@@ -1409,11 +1546,14 @@ function folhaCompartilhar(rota) {
 const MOTIVOS = [['golpe', 'Golpe ou cobrança falsa'], ['falso', 'Perfil ou trabalho falso'], ['ofensa', 'Ofensa ou ameaça'], ['nudez', 'Nudez ou sexo'], ['violencia', 'Violência ou perigo'], ['outro', 'Outro motivo']];
 const folhaDenunciar = alvo => abrirFolha('Por que você quer denunciar?', '<p class="folha-txt">A pessoa não fica sabendo que foi você.</p>'
   + opcoes(MOTIVOS.map(([m, nome]) => ['flag', nome, `data-motivo="${m}" data-alvo="${esc(alvo)}"`])));
-const folhaBloquear = id => abrirFolha(`Bloquear ${primeiroNome(id)}?`, `<p class="folha-txt">Vocês deixam de ver o perfil e os posts um do outro e não trocam mais mensagens. ${primeiroNome(id)} não recebe aviso.</p>
-  <p class="folha-txt">Para desfazer: Perfil, Configurações, Pessoas bloqueadas.</p><button type="button" class="btn btn-grande btn-perigo-cheio" data-bloquear-sim="${esc(id)}">${ic('ban')}Bloquear</button><button type="button" class="btn btn-claro btn-grande" data-acao="fechar-folha">Cancelar</button>`);
+const folhaSairDaBusca = () => abrirFolha('Sair da busca?', `<p class="folha-txt">Em “Quero contratar”, os clientes deixam de achar você até você voltar para “Sou profissional”.</p>
+  <p class="folha-txt">Para contratar alguém não precisa trocar: procure em Serviços e mande mensagem.</p><button type="button" class="btn btn-grande" data-acao="fechar-folha">Continuar na busca</button><button type="button" class="btn btn-claro btn-grande" data-modo-sim="cliente">Sair da busca</button>`);
+const folhaBloquear = id => { const m = dePe(D.agenda).filter(a => a.cliente === id || a.profissional === id); abrirFolha(`Bloquear ${primeiroNome(id)}?`, `<p class="folha-txt">Vocês deixam de ver o perfil e os posts um do outro e não trocam mais mensagens. ${primeiroNome(id)} não recebe aviso.</p>
+  ${m.length ? `<div class="marcados"><p><strong>Vocês têm serviço marcado:</strong></p><ul>${m.map(a => `<li>${esc(a.servico)}, ${esc(dataCurta(a.data))}, ${esc(a.hora.slice(0, 5))}</li>`).join('')}</ul><p>Bloquear não desmarca. Para isso, toque na lixeira, na Agenda.</p></div>` : ''}
+  <p class="folha-txt">Para desfazer: Perfil, Configurações, Pessoas bloqueadas.</p><button type="button" class="btn btn-grande btn-perigo-cheio" data-bloquear-sim="${esc(id)}">${ic('ban')}Bloquear</button><button type="button" class="btn btn-claro btn-grande" data-acao="fechar-folha">Cancelar</button>`); };
 const folhaEditar = p => abrirFolha('Editar texto', `<form id="form-editar" class="form" data-post="${esc(p.id)}"><label class="sr" for="editar-texto">Texto do post</label><textarea id="editar-texto" name="texto" rows="5" required maxlength="1000">${esc(p.texto)}</textarea><button class="btn btn-grande" type="submit">Salvar</button></form>`);
 // Sem conta: leva para entrar, em vez de abrir uma opção que o banco recusaria.
-function comConta() { if (U && !U.semPerfil) return true; fecharFolha(); avisar('Entre na sua conta primeiro.'); location.hash = '#perfil'; return false; }
+function comConta() { if (U && !U.semPerfil) return true; fecharFolha(); avisar('Entre na sua conta primeiro.'); pedirConta(); return false; }
 // Tira da pasta pública os arquivos do post que saiu. O que falhar (sem internet) fica anotado no aparelho e sai na próxima vez que o app abrir.
 const SOBRAS = 'servicosja-arquivos-a-apagar';
 async function apagarFotos(urls = []) {
@@ -1424,9 +1564,17 @@ async function apagarFotos(urls = []) {
   if (!error) localStorage.setItem(SOBRAS, JSON.stringify(todos.filter(x => !meus.includes(x))));
 }
 async function mudou(pedido, feito) { // grava, relê e avisa
-  const { error } = await pedido; fecharFolha();
-  if (error) { avisar(traduz(error)); return false; }
+  const { error } = await pedido;
+  if (error) { avisar(traduz(error)); return false; } // a folha fica: o texto do post que a pessoa editou não se perde
+  fecharFolha();
   await atualizar(); if (feito) avisar(feito); return true;
+}
+
+// Desmarcar, recusar e cancelar gravam mais de uma coisa: a função do banco faz tudo junto, ou nada, e devolve o número do recado que mandou ao outro.
+async function mudouComRecado(funcao, dados, feito) {
+  const { data, error } = await sb.rpc(funcao, dados);
+  if (error) { if (!semResposta(error)) await atualizar(); avisar(traduz(error)); return false; }
+  avisarNoCelular('mensagem', data); await atualizar(); avisar(feito); return true;
 }
 
 // ---------- roteador ----------
@@ -1458,14 +1606,30 @@ function ajustar(velho, novo) {
   });
   while (velho.childNodes.length > filhos.length) velho.lastChild.remove();
 }
+// Rascunho: o que a pessoa escreveu na conversa, no cadastro e na publicação continua lá quando ela muda de tela e volta.
+// shortcut: só na memória, para nada disso (nem a senha do cadastro) ficar guardado no aparelho; some se o app for fechado. Rever se alguém reclamar.
+const COM_RASCUNHO = ['form-chat', 'form-orc', 'form-conta', 'form-completar', 'form-pub', 'form-anuncio'], rascunhos = new Map();
+const chaveCampo = c => `${c.form.id || c.form.className}|${c.form.dataset.post || ''}|${c.name}`;
+const valorDe = c => c.type === 'checkbox' ? c.checked : c.value; // caixa guarda o marcado, não o value
+const porValor = (c, v) => { c[c.type === 'checkbox' ? 'checked' : 'value'] = v; };
+const guardarRascunho = c => { if (c.name && c.type !== 'file' && COM_RASCUNHO.includes(c.form?.id)) rascunhos.set(`${location.hash}|${chaveCampo(c)}`, valorDe(c)); };
+// Gravou: tira da tela e do rascunho só o que foi enviado. O que a pessoa escreveu enquanto enviava fica.
+function tirarEnviado(f, v, hash) {
+  const agora = location.hash === hash && (f.id ? document.getElementById(f.id) : document.querySelector(`.form-comentario[data-post="${f.dataset.post}"]`));
+  for (const [nome, valor] of Object.entries(v)) {
+    const r = `${hash}|${f.id}||${nome}`, c = agora && agora.elements[nome];
+    if (rascunhos.get(r) === valor) rascunhos.delete(r);
+    if (c && c.value === valor) c.value = c.defaultValue;
+  }
+}
 let irParaCom = null; // comentário que a tela do post ainda precisa mostrar
 const alturas = new Map(); // perfil ou lista -> onde a pessoa estava quando abriu um post do portfólio
 function render() {
   esquecerOutraConta();
   const [n, arg, q] = rotaAtual();
   if (U?.semPerfil && n !== 'perfil' && n !== 'nova-senha' && !(n === 'config' && arg === 'apagar')) { location.hash = '#perfil'; return; } // cadastro pela metade: completa antes
-  if (n !== 'publicar' && n !== 'anunciar' && previaPub) { URL.revokeObjectURL(previaPub); previaPub = null; arquivoPub = null; }
-  if (n !== 'publicar') soltarFotos();
+  if (n === 'pix') limparPub(); // o que a pessoa escolheu já foi no pedido
+  if (previaPub && (n === 'anunciar' || (n === 'publicar' && arg)) && location.hash !== previaDe) soltarPrevia(); // a imagem é de outro tipo de publicação
   // Voltou do post ou do vídeo para o perfil de onde ele abriu: cai na mesma altura.
   const altura = /^#(post|reels)\//.test(render.ultima) && [antesDoPost, veioDe].includes(location.hash) && alturas.get(location.hash) || 0;
   if (n !== 'reels') veioDe = location.hash || '#feed';
@@ -1480,7 +1644,7 @@ function render() {
   const busca = $('#busca')?.value; if (!mesma) { guardarBusca(busca); buscaLonga = ''; esquecerAchados(); }
   if (!mesma) {
     alturas.clear(); irParaCom = n === 'post' && q.get('c'); if (/^#(perfil|comentarios|prof\/)/.test(render.ultima)) alturas.set(render.ultima, rolagem);
-    fecharFolha(); respondendo = null; player.menu = false;
+    fecharFolha(); respondendo = null; mudandoNota = null; player.menu = false; senhaAVista = false;
     if (n === 'feed' && D.listas.has('feed')) D.listas.get('feed').velha = true; // voltou ao feed: mostra o que já tinha e pede de novo
     if (n === 'reels') abrirVideos(arg);
     if (n === 'post') abertos.add(arg); // aberto sozinho, o post já mostra os comentários
@@ -1490,14 +1654,13 @@ function render() {
   const ativo = document.activeElement;
   const enviado = ativo?.form?.hasAttribute('data-limpar');
   const digitando = mesma && !enviado && ativo?.id && ativo.matches('input:not([type=file]), textarea') ? [ativo.id, ativo.value] : null;
-  const chave = c => `${c.form.id || c.form.className}|${c.form.dataset.post || ''}|${c.name}`;
-  const caixa = c => c.type === 'checkbox'; // caixa guarda o marcado, não o value
-  const campos = mesma ? new Map([...tela.querySelectorAll('form:not([data-limpar]) [name]:not([type=file])')].map(c => [chave(c), caixa(c) ? c.checked : c.value])) : null;
-  if (parcial) { const nova = tela.cloneNode(false); nova.innerHTML = TELAS[n](arg); ajustar(tela, nova); } else tela.innerHTML = TELAS[n](arg);
-  if (campos?.size) tela.querySelectorAll('form [name]:not([type=file])').forEach(c => { if (campos.has(chave(c))) c[caixa(c) ? 'checked' : 'value'] = campos.get(chave(c)); });
+  const campos = mesma ? new Map([...tela.querySelectorAll('form:not([data-limpar]) [name]:not([type=file])')].map(c => [chaveCampo(c), valorDe(c)])) : null;
+  const html = mostraSemRede(n) ? telaSemRede() : TELAS[n](arg);
+  if (parcial) { const nova = tela.cloneNode(false); nova.innerHTML = html; ajustar(tela, nova); } else tela.innerHTML = html;
+  tela.querySelectorAll('form [name]:not([type=file])').forEach(c => { const k = chaveCampo(c), r = `${location.hash}|${k}`; if (campos?.has(k)) porValor(c, campos.get(k)); else if (rascunhos.has(r)) porValor(c, rascunhos.get(r)); });
   if (digitando) { const el = document.getElementById(digitando[0]); if (el) { el.value = digitando[1]; el.focus(); } }
   const campoBusca = $('#busca'); if (campoBusca) { campoBusca.value = (mesma ? busca : q.get('busca')) || ''; buscar(campoBusca.value); }
-  pintarPalavras();
+  pintarPalavras(); pintarCadastro();
   const leg = $('#legenda'); if (leg) $('#conta-legenda').textContent = `${leg.value.length}/1000 caracteres`;
   menu(n);
   if (n === 'chat' && arg) { const m = $('#mensagens'); if (m) m.scrollTop = m.scrollHeight; }
@@ -1519,17 +1682,17 @@ function render() {
 }
 
 // ---------- ações ----------
-let ocupado = false; // um envio por vez (toque duplo no celular não duplica mensagem)
-async function umPorVez(fn) { if (ocupado) return; ocupado = true; try { await fn(); } catch (e) { console.error(e); avisar(traduz(e)); } finally { ocupado = false; } }
+const ocupados = new Set(); // um envio por vez (toque duplo no celular não duplica mensagem); curtir, salvar e seguir têm uma vez para cada item
+async function umPorVez(fn, vez = 'envio') { if (ocupados.has(vez)) return; ocupados.add(vez); try { await fn(); } catch (e) { console.error(e); avisar(traduz(e)); } finally { ocupados.delete(vez); } }
 // Liga/desliga uma linha de tabela de ligação (curtidas, salvos, seguindo).
 function alternarLinha(tabela, linha, tem) {
-  if (!U) { avisar('Entre na sua conta primeiro.'); location.hash = '#perfil'; return; }
+  if (!U) { avisar('Entre na sua conta primeiro.'); pedirConta(); return; }
   umPorVez(async () => {
     const q = sb.from(tabela);
     const { error } = tem ? await Object.entries(linha).reduce((x, [k, v]) => x.eq(k, v), q.delete()) : await q.insert(linha);
     if (error) avisar(traduz(error));
     await atualizar();
-  });
+  }, JSON.stringify([tabela, linha]));
 }
 
 // Dois toques nunca descurtem; sem conta, leva para entrar.
@@ -1552,6 +1715,7 @@ document.addEventListener('click', e => {
   if (e.target.closest('a[href="#feed"]') && $('.puxar')) { // já está no feed: sobe até o começo
     e.preventDefault(); return window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }
+  if (!U && e.target.closest('#tela a[href="#perfil"], #folha a[href="#perfil"]') && !e.target.closest('.convite')) voltarPara = location.hash; // "Crie seu perfil" (.convite) é para ficar no perfil
   const b = e.target.closest('button, a[data-acao]'); if (!b) return;
   const d = b.dataset;
   if (d.curtir) { const p = D.posts.get(d.curtir); alternarLinha('curtidas', { post: d.curtir, usuario: U?.id }, p?.curtiu); }
@@ -1567,7 +1731,7 @@ document.addEventListener('click', e => {
   else if (d.curtirStory) curtirStory(b);
   else if (d.vistas) { abrirFolha('Quem viu seu story', `<div id="quem-viu" data-vistas="${esc(d.vistas)}">${listaVistas(d.vistas)}</div>`); atualizar(); }
   else if (d.acao === 'story-entrar') comConta();
-  else if (d.acao === 'postar-story') umPorVez(postarStory);
+  else if (d.acao === 'postar-story') umPorVez(() => enviarDaFolha(b, postarStory));
   else if (d.apagarStory) umPorVez(async () => {
     const s = D.stories.find(x => x.id === d.apagarStory); if (!s || !confirm('Apagar este story? Ele sai do ar agora.')) return;
     if (!await mudou(sb.from('stories').delete().eq('id', s.id), 'Story apagado.')) return;
@@ -1583,6 +1747,8 @@ document.addEventListener('click', e => {
   else if (d.mandar) { fecharFolha(); navigator.share({ text: d.mandar }).catch(() => { /* fechou sem escolher */ }); }
   else if (d.passar) { const trilho = b.parentElement.querySelector('.carrossel-trilho'); trilho.scrollBy({ left: Number(d.passar) * trilho.clientWidth, behavior: 'smooth' }); }
   else if (d.responder) { respondendo = { post: d.post, id: d.responder, nome: d.nome }; render(); document.getElementById('com-' + d.post)?.focus(); }
+  else if (d.mudarNota) { mudandoNota = d.mudarNota; render(); $('#form-avaliar')?.scrollIntoView({ block: 'center' }); }
+  else if (d.acao === 'nao-mudar-nota') { mudandoNota = null; render(); }
   else if (d.acao === 'nao-responder') { respondendo = null; render(); }
   else if (d.apagarCom) { if (confirm('Apagar este comentário? As respostas a ele saem junto.')) umPorVez(() => mudou(sb.from('comentarios').delete().eq('id', d.apagarCom), 'Comentário apagado.')); }
   else if (d.editar) { if (comConta()) folhaEditar(D.posts.get(d.editar)); }
@@ -1617,27 +1783,36 @@ document.addEventListener('click', e => {
   else if (d.cortarFoto) cortarFotos([fotosPub[d.cortarFoto]]);
   else if (d.acao === 'usar-corte' || d.acao === 'foto-inteira') umPorVez(() => { const a = anexo, area = d.acao === 'usar-corte' ? a.corte.area() : null; fecharFolha(); return a.usar(area); });
   else if (d.acao === 'fechar-folha') setTimeout(fecharFolha); // depois do clique: o link do WhatsApp precisa existir até abrir
-  else if (d.acao === 'mandar-anexo') umPorVez(mandarAnexo);
+  else if (d.acao === 'mandar-anexo') umPorVez(() => enviarDaFolha(b, mandarAnexo));
+  else if (d.acao === 'tentar-rede') { b.disabled = true; b.textContent = 'Tentando…'; umPorVez(abrirApp); }
   else if (d.acao === 'mais') carregarMais();
   else if (d.acao === 'outro-email') { senhaPedida = ''; render(); }
   else if (d.conta) { modoConta = d.conta; render(); }
-  else if (d.modo) umPorVez(async () => {
+  else if (d.acao === 'ver-senha') { const n = [...document.querySelectorAll('.ver-senha')].indexOf(b); senhaAVista = !senhaAVista; render(); document.querySelectorAll('.ver-senha')[n].focus(); }
+  else if (d.emailCerto) { const c = b.closest('form').email; c.value = d.emailCerto; guardarRascunho(c); pintarCadastro(); }
+  else if (d.acao === 'email-e-esse') { emailConfirmado = b.closest('form').email.value.trim(); pintarCadastro(); }
+  else if (d.modo === 'cliente' && modo() === 'profissional') folhaSairDaBusca();
+  else if (d.modo || d.modoSim) umPorVez(async () => {
     if (!U) { location.hash = '#perfil'; return; }
-    const erro = await salvarPerfil(U.id, { ...U, papel: d.modo }); if (erro) return avisar(erro);
-    U = await quemEsta(); await atualizar();
-    avisar(d.modo === 'cliente' ? 'Modo de quem contrata.' : U.cat ? 'Modo profissional: publicar, ofertas e orçamentos.' : 'Complete seus dados de profissional para aparecer na busca.');
-    if (d.modo === 'profissional' && !U.cat) location.hash = '#config/dados';
+    const papel = d.modo || d.modoSim, erro = await salvarPerfil(U.id, { ...U, papel }); if (erro) return avisar(erro);
+    fecharFolha(); U = await quemEsta(); await atualizar();
+    avisar(papel === 'cliente' ? `Modo de quem contrata.${U.oficio ? ' Você saiu da busca.' : ''}` : U.cat ? 'Modo profissional: publicar, ofertas e orçamentos.' : 'Complete seus dados de profissional para aparecer na busca.');
+    if (papel === 'profissional' && !U.cat) location.hash = '#config/dados';
   });
-  else if (d.dia) { diaAgenda = d.dia; mesAgenda = null; render(); }
+  else if (d.dia) { diaAgenda = d.dia; mesAgenda = null; const c = $('#form-agenda [name=data]'); if (c) c.value = d.dia; render(); } // o de marcar vai junto; o de mudar não: olhar outro dia trocaria a data do cliente
   else if (d.mes) { const r = dataDeIso(diaAgenda), [a, m] = mesAgenda ?? [r.getFullYear(), r.getMonth()]; const x = new Date(a, m + Number(d.mes), 1); mesAgenda = [x.getFullYear(), x.getMonth()]; render(); }
   else if (d.forma) { formaPag = d.forma; render(); }
   else if ('ligar' in d) avisar('Este perfil não deixou WhatsApp. Converse por aqui no chat.');
   else if (d.rapida) umPorVez(() => mandar(location.hash.split('/')[1], { tipo: 'texto', texto: d.rapida }));
   else if (d.apagar) umPorVez(async () => {
-    if (!confirm('Desmarcar este serviço da agenda de vocês dois?')) return;
-    const { error } = await sb.from('agenda').delete().eq('id', d.apagar);
-    if (error) return avisar(traduz(error));
-    await atualizar(); avisar('Serviço desmarcado.');
+    const a = D.agenda.find(x => x.id === d.apagar); if (!a) return;
+    const id = a.cliente && (a.cliente === U.id ? a.profissional : a.cliente), outro = id && nomeCurto(id);
+    if (confirm(outro ? `Desmarcar este serviço? ${pessoa(id) ? `${outro} recebe um aviso, e ele fica` : `Vocês não trocam mais mensagens, mas ${outro} vê isso na agenda. Ele fica`} na agenda como cancelado por você.` : 'Tirar este serviço da sua agenda?')) await mudouComRecado('desmarcar_servico', { p_agenda: a.id }, 'Serviço desmarcado.');
+  });
+  else if (d.encerrar) umPorVez(async () => {
+    const m = orcamentoDe(d.encerrar); if (!m) return;
+    const meu = m.de === U.id, outro = nomeCurto(meu ? m.para : m.de);
+    if (confirm(`${meu ? 'Cancelar' : 'Recusar'} este orçamento? ${outro} recebe um aviso na conversa.`)) await mudouComRecado('encerrar_orcamento', { p_msg: m.id }, meu ? 'Orçamento cancelado.' : 'Orçamento recusado.');
   });
   else if (d.planoAnuncio) { planoAnuncio = d.planoAnuncio; render(); }
   else if (d.acao === 'anunciar') avisar('Versão de teste: a cobrança ainda não está ligada. A equipe do ServiçosJá coloca o seu anúncio no ar.');
@@ -1647,6 +1822,8 @@ document.addEventListener('click', e => {
   else if (d.vel) trocarVelocidade(Number(d.vel));
   else if (d.acao === 'voltar') history.length > 1 ? history.back() : (location.hash = '#feed');
   else if (d.acao === 'orc-abrir') { orcAberto = !orcAberto; render(); }
+  else if (d.audioDeNovo) { const a = audiosPresos.find(x => x.id === d.audioDeNovo); if (a) umPorVez(() => mandarAudio(a)); }
+  else if (d.audioDescartar) { if (confirm('Descartar este áudio? Ele ainda não foi enviado.')) { audiosPresos = audiosPresos.filter(x => x.id !== d.audioDescartar); pararAudio(); render(); } }
   else if (d.acao === 'grav-comecar') comecarGravacao();
   else if (d.acao === 'grav-cancelar') { pararGravacao(); render(); avisar('Áudio apagado.'); }
   else if (d.acao === 'grav-enviar') umPorVez(enviarAudio);
@@ -1657,16 +1834,21 @@ document.addEventListener('click', e => {
   else if (d.acao === 'pix-anterior') mudarPix(pix.anterior);
   else if (d.acao === 'pix-conferir') umPorVez(async () => { if (['aguardando', 'vencida'].includes(await conferirPix())) avisar('O pagamento ainda não apareceu. Confira no app do banco.'); });
   else if (d.acao === 'copiar-pix') (navigator.clipboard?.writeText(pix.qr_code) ?? Promise.reject()).then(() => avisar('Código copiado. Agora cole no app do banco.'), () => { $('#pix-codigo')?.select(); avisar('Toque e segure o código para copiar.'); });
-  else if (d.acao === 'ag-abrir') { agAberta = !agAberta; render(); }
-  else if (d.acao === 'sair') umPorVez(async () => { limparPainel(); pararGravacao(); pararAudio(); mudarPix(null); if (AVISO_NO_CELULAR) await desligarAviso().catch(() => {}); await sair(); U = null; ouvirMensagens(); location.hash = '#perfil'; await atualizar(); avisar('Você saiu da conta.'); });
+  else if (d.acao === 'ag-abrir') { mudando = null; agAberta = !agAberta; render(); }
+  else if (d.mudar) { if (mudando !== d.mudar) $('#form-mudar')?.setAttribute('data-limpar', ''); /* o que estava escrito é de outro serviço */ mudando = d.mudar; agAberta = false; render(); $('#form-mudar')?.scrollIntoView({ block: 'start' }); }
+  else if (d.acao === 'ag-nao-mudar') { mudando = null; render(); }
+  else if (d.acao === 'sair') umPorVez(async () => { limparPainel(); pararGravacao(); pararAudio(); mudarPix(null); if (AVISO_NO_CELULAR) await desligarAviso().catch(() => {}); await sair(); U = null; ouvirMensagens(); location.hash = '#perfil'; avisar('Você saiu da conta.'); atualizar(); }); // sem esperar a leitura: com a internet ruim, o toque em Entrar seria ignorado
 });
 
 document.addEventListener('input', e => {
-  e.target.form?.removeAttribute('data-limpar');
+  e.target.form?.removeAttribute('data-limpar'); guardarRascunho(e.target);
   if (e.target.id === 'busca') { const t = e.target.value.trim(); if (!t) { guardarBusca(buscaLonga); buscaLonga = ''; } else if (!buscaLonga.startsWith(t)) buscaLonga = t; buscar(e.target.value); }
   if (e.target.form?.id === 'form-dados' && ['palavras', 'oficio', 'cat'].includes(e.target.name)) pintarPalavras();
   if (e.target.id === 'busca-chat') { filtroChat = e.target.value; render(); }
   if (e.target.id === 'legenda') { const c = $('#conta-legenda'); if (c) c.textContent = `${e.target.value.length}/1000 caracteres`; }
+  if (e.target.name === 'cat') catEscolhida = !!e.target.value;
+  if (e.target.name === 'oficio' && !catEscolhida && !U?.cat) { e.target.form.cat.value = categoriaDe(e.target.value); guardarRascunho(e.target.form.cat); }
+  if (['bairro', 'oficio', 'cat'].includes(e.target.name) || (e.target.name === 'email' && $('#dica-email')?.innerHTML)) pintarCadastro();
   if (e.target.name === 'papel') { papelCadastro = e.target.value; render(); }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'busca') { guardarBusca(e.target.value); e.target.blur(); } }); // fecha o teclado e mostra os resultados
@@ -1691,12 +1873,13 @@ async function enviarFoto(f, qual, area) {
   const up = await sb.storage.from('fotos').upload(path, blob, { contentType: blob.type });
   if (up.error) return avisar('Não deu para enviar a foto. Confira a internet.');
   const { error } = await sb.from('perfis').update({ [coluna]: sb.storage.from('fotos').getPublicUrl(path).data.publicUrl }).eq('id', U.id);
-  if (error) { apagarFotos([sb.storage.from('fotos').getPublicUrl(path).data.publicUrl]); return avisar(traduz(error)); }
+  if (error) { if (!semResposta(error)) apagarFotos([sb.storage.from('fotos').getPublicUrl(path).data.publicUrl]); return avisar(traduz(error)); } // sem resposta, a foto nova pode já estar no perfil
   apagarFotos([antiga]); U = await quemEsta(); await atualizar(); avisar(capa ? 'Capa atualizada.' : 'Foto de perfil atualizada.');
 }
 
 const extensao = arq => ({ 'image/jpeg': 'jpg' })[arq.type] || (String(arq.name || '').split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'bin';
 document.addEventListener('change', e => {
+  if (e.target.name === 'email') pintarCadastro(); // só quando termina de escrever: no meio, todo e-mail parece errado
   if (e.target.classList.contains('arquivo-story')) { const f = e.target.files?.[0]; e.target.value = ''; if (f) escolherStory(f); return; }
   if (e.target.id === 'arquivo-chat') { const f = e.target.files?.[0]; e.target.value = ''; if (f) escolherAnexo(f); return; }
   if (e.target.id === 'arquivo-pub' && e.target.multiple) { // fotos do post
@@ -1709,9 +1892,8 @@ document.addEventListener('change', e => {
   if (e.target.id === 'arquivo-foto') { const f = e.target.files?.[0]; e.target.value = ''; if (f) escolherDoPerfil(f, 'foto'); return; }
   if (e.target.id !== 'arquivo-pub') return;
   const f = e.target.files?.[0]; if (!f) return;
-  if (f.size > LIMITE_ARQUIVO) { e.target.value = ''; return avisar('Arquivo grande demais: até 20 MB.'); }
-  if (previaPub) URL.revokeObjectURL(previaPub);
-  arquivoPub = f; previaPub = URL.createObjectURL(f); render();
+  if (grandeDemais(f)) { e.target.value = ''; return; }
+  soltarPrevia(); arquivoPub = f; previaPub = URL.createObjectURL(f); previaDe = location.hash; render();
 });
 
 // Foto ou vídeo para a pasta pública da pessoa (fotos/<id>/); devolve o link ou null (já avisou o erro).
@@ -1726,7 +1908,7 @@ async function subirMidia(arq, marca = '') {
 document.addEventListener('submit', e => {
   e.preventDefault();
   const f = e.target, v = Object.fromEntries(new FormData(f));
-  const t = s => String(s ?? '').trim();
+  const t = s => String(s ?? '').trim(), daqui = location.hash;
   umPorVez(async () => {
     if ([...f.querySelectorAll('[data-dinheiro]')].some(c => t(c.value) && Number.isNaN(lerReais(c.value)))) return avisar('Escreva o valor assim: 50 ou 50,90.');
     if (f.id === 'form-cupom') {
@@ -1743,18 +1925,16 @@ document.addEventListener('submit', e => {
       await gerarPix({ produto: plano.id === 'mes' ? 'anuncio_1_mes' : 'anuncio_6_meses', ...(vale && { cupom: cupomAnuncio.codigo }), dados: { nome: t(v.nome), link, imagem_url: m.url } });
     } else if (f.id === 'form-chat') {
       const texto = t(v.msg); if (!texto) return;
-      f.setAttribute('data-limpar', '');
-      if (!await mandar(location.hash.split('/')[1], { tipo: 'texto', texto })) f.removeAttribute('data-limpar');
+      await mandar(daqui.split('/')[1], { tipo: 'texto', texto }, () => tirarEnviado(f, v, daqui));
     } else if (f.id === 'form-story') {
       const texto = t(v.texto); if (!texto) return;
       if (!await mandar(f.dataset.para, { tipo: 'texto', texto, story: f.dataset.story })) return;
       f.reset(); document.activeElement.blur(); avisar('Resposta enviada. A conversa está no chat.'); // o story volta a andar
     } else if (f.classList.contains('form-comentario')) {
       const texto = t(v.texto); if (!texto) return;
-      f.setAttribute('data-limpar', '');
-      const { error } = await sb.from('comentarios').insert({ post: f.dataset.post, autor: U.id, texto, ...(respondendo?.post === f.dataset.post && { resposta_a: respondendo.id }) });
-      if (error) { f.removeAttribute('data-limpar'); return avisar(traduz(error)); }
-      respondendo = null; await atualizar();
+      const { error } = await gravar('comentarios', { post: f.dataset.post, autor: U.id, texto, ...(respondendo?.post === f.dataset.post && { resposta_a: respondendo.id }) });
+      if (error) return avisar(traduz(error));
+      tirarEnviado(f, v, daqui); respondendo = null; await atualizar();
     } else if (f.id === 'form-editar') {
       const texto = t(v.texto); if (!texto) return avisar('Escreva o texto do post.');
       await mudou(sb.from('posts').update({ texto }).eq('id', f.dataset.post), 'Post editado.');
@@ -1769,39 +1949,47 @@ document.addEventListener('submit', e => {
       if (t(v.confirma).toUpperCase() !== 'APAGAR') return avisar('Para confirmar, escreva APAGAR.');
       avisar('Apagando a conta…');
       const erro = await apagarConta(U.id);
-      if (erro) { U = await quemEsta(); await atualizar(); return avisar(erro); }
+      if (erro) { U = await quemEsta().catch(() => U); await atualizar(); return avisar(erro); }
       limparPainel(); pararGravacao(); pararAudio(); mudarPix(null); if (AVISO_NO_CELULAR) await desligarAviso().catch(() => {}); U = null; ouvirMensagens(); location.hash = '#perfil'; await atualizar(); avisar('Sua conta foi apagada.');
     } else if (f.id === 'form-orc') {
       const valor = lerReais(v.valor);
       if (!t(v.servico) || !ISO.test(v.data) || !HORA.test(v.hora) || !(valor > 0)) return avisar('Preencha serviço, dia, hora e valor.');
-      f.setAttribute('data-limpar', '');
-      if (await mandar(location.hash.split('/')[1], { tipo: 'orcamento', orcamento: { servico: t(v.servico), valor, data: v.data, hora: v.hora } })) { orcAberto = false; render(); }
+      if (valor > VALOR_MAX) return avisar(VALOR_DEMAIS);
+      if (!horarioServe(v.data, v.hora)) return;
+      const para = daqui.split('/')[1], velho = conversaCom(para).filter(m => m.tipo === 'orcamento' && m.de === U.id && m.id !== incerto?.id && orcValido(m.orcamento) && estadoOrc(m).aberto && semAcentoNem(m.orcamento.servico) === semAcentoNem(v.servico)).pop();
+      if (velho && !(confirm(`Já tem um orçamento de ${velho.orcamento.servico}, ${reais(Number(velho.orcamento.valor))}, esperando resposta. Cancelar o antigo e mandar este?`) && await mudouComRecado('encerrar_orcamento', { p_msg: velho.id }))) return;
+      if (await mandar(para, { tipo: 'orcamento', orcamento: { servico: t(v.servico), valor, data: v.data, hora: v.hora } }, () => { tirarEnviado(f, v, daqui); orcAberto = false; })) render();
     } else if (f.id === 'form-pagar') {
-      const m = orcamentoDe(f.dataset.msg); if (!m || m.orcamento.pago || m.para !== U.id) return;
+      const m = orcamentoDe(f.dataset.msg); if (!m || m.para !== U.id) return;
       const o = m.orcamento, endereco = t(v.endereco); if (!endereco) return avisar('Escreva o endereço do serviço.');
-      const idAg = novoId(), ag = await sb.from('agenda').insert({ ...(idAg && { id: idAg }), cliente: U.id, profissional: m.de, data: o.data, hora: o.hora, servico: o.servico, endereco, valor: Number(o.valor),
-        ...(bancoFase2 && { orcamento: m.id }) }); // o banco confere que o serviço é igual ao deste orçamento
-      if (ag.error) return avisar(traduz(ag.error));
+      if (estadoOrc(m).venceu) return render(); // o dia virou com a tela aberta
+      if (!horarioServe(o.data, o.hora)) return;
+      const { data: idAg, error } = await sb.rpc('aceitar_orcamento', { p_msg: m.id, p_endereco: endereco }); // agenda, orçamento e recado gravam juntos, ou nada grava
+      if (error) { if (!semResposta(error)) await atualizar(); return avisar(traduz(error)); }
       avisarNoCelular('agenda', idAg);
-      // quem recebeu o orçamento pode marcar a própria mensagem (política "quem recebe marca lida")
-      await sb.from('mensagens').update({ orcamento: { ...o, pago: true }, lida: true }).eq('id', m.id);
-      await sb.from('mensagens').insert({ de: U.id, para: m.de, tipo: 'texto', texto: `Aceitei e paguei ${reais(Number(o.valor))} (simulado). Está na agenda de nós dois.` });
-      await atualizar(); diaAgenda = o.data; mesAgenda = null; addEventListener('hashchange', pedirLembrete, { once: true }); location.hash = '#agenda'; avisar('Pago (simulado). Está na sua agenda.');
+      await atualizar(); diaAgenda = o.data; mesAgenda = null; addEventListener('hashchange', pedirLembrete, { once: true }); location.hash = '#agenda'; avisar('Combinado. Está na agenda de vocês dois.');
     } else if (f.id === 'form-conta') {
-      const dados = { ...v, email: t(v.email), nome: t(v.nome), oficio: t(v.oficio), bairro: v.bairro in BAIRROS ? v.bairro : 'Centro' };
-      const r = modoConta === 'criar' ? await criarConta(dados) : await entrar(dados);
+      const dados = { ...v, email: t(v.email), nome: t(v.nome), oficio: t(v.oficio), bairro: bairroDe(v.bairro, v.bairro_outro, BAIRROS) }, criar = modoConta === 'criar';
+      const falta = criar && (faltaNoPerfil(dados) || (pintarCadastro() && 'Confira o e-mail antes de criar a conta.'));
+      if (falta) { (falta.includes('e-mail') ? $('#dica-email') : falta === VALOR_DEMAIS ? f.a_partir : f.nome).scrollIntoView({ block: 'center' }); return avisar(falta); }
+      const r = criar ? await criarConta(dados) : await entrar(dados);
       if (r.erro) return avisar(r.erro);
-      limparPainel(); U = r.usuario; ouvirMensagens(); await atualizar(); window.scrollTo(0, 0); avisar(modoConta === 'criar' ? 'Conta criada. Boas-vindas ao ServiçosJá!' : 'Pronto, você entrou.');
-    } else if (f.id === 'form-agenda') {
-      const valor = lerReais(v.valor);
+      tirarEnviado(f, v, daqui); limparPainel(); U = r.usuario; ouvirMensagens(); await atualizar(); window.scrollTo(0, 0); voltarAoEscolhido(); avisar(criar ? `Conta criada com ${dados.email}. Boas-vindas!` : 'Pronto, você entrou.');
+    } else if (f.id === 'form-agenda' || f.id === 'form-mudar') {
+      const valor = lerReais(v.valor), velho = f.id === 'form-mudar' && D.agenda.find(a => a.id === mudando);
       if (!t(v.cliente_nome) || !t(v.servico) || !t(v.endereco) || !ISO.test(v.data) || !HORA.test(v.hora) || !ehNum(valor)) return avisar('Preencha cliente, serviço, dia, hora, endereço e valor.');
-      const { error } = await sb.from('agenda').insert({ cliente: null, cliente_nome: t(v.cliente_nome), profissional: U.id, data: v.data, hora: v.hora,
+      if (valor > VALOR_MAX) return avisar(VALOR_DEMAIS);
+      if (!(velho && velho.data === v.data && velho.hora.slice(0, 5) === v.hora) && !horarioServe(v.data, v.hora, velho?.id)) return; // o horário não mudou: corrigir um serviço antigo pode
+      const { error } = await gravar('agenda', { cliente: null, cliente_nome: t(v.cliente_nome), profissional: U.id, data: v.data, hora: v.hora,
         servico: t(v.servico), endereco: t(v.endereco), valor, nota: t(v.nota) || null });
       if (error) return avisar(traduz(error));
-      f.setAttribute('data-limpar', ''); agAberta = false; diaAgenda = v.data; mesAgenda = null;
-      await atualizar(); avisar('Marcado na sua agenda.'); pedirLembrete();
+      // Mudar = gravar o novo e só depois tirar o velho (a agenda não aceita mudança direta): se a internet cair no meio, sobra um a mais, nunca falta.
+      const sobrou = velho && (await sb.rpc('desmarcar_servico', { p_agenda: velho.id })).error;
+      f.setAttribute('data-limpar', ''); agAberta = false; mudando = null; diaAgenda = v.data; mesAgenda = null;
+      await atualizar(); avisar(!velho ? 'Marcado na sua agenda.' : sobrou && D.agenda.some(a => a.id === velho.id) ? 'O novo foi marcado, mas o antigo ficou. Tire o antigo na lixeira.' : `Serviço mudado: ${dataCurta(v.data)}, ${v.hora}.`); if (!velho) pedirLembrete();
     } else if (f.id === 'form-completar' || f.id === 'form-dados') {
-      const dados = { ...(f.id === 'form-dados' && U), ...v, nome: t(v.nome), oficio: t(v.oficio ?? U.oficio), bairro: v.bairro in BAIRROS ? v.bairro : 'Centro', papel: v.papel || U.papel, ...('bio' in v && { bio: t(v.bio) }) };
+      const dados = { ...(f.id === 'form-dados' && U), ...v, nome: t(v.nome), oficio: t(v.oficio ?? U.oficio), bairro: bairroDe(v.bairro, v.bairro_outro, BAIRROS), papel: v.papel || U.papel, ...('bio' in v && { bio: t(v.bio) }) };
+      const falta = faltaNoPerfil(dados); if (falta) return avisar(falta);
       if ('whatsapp' in v) { dados.whatsapp = whatsappDe(v.whatsapp); if (dados.whatsapp === null) return avisar('Confira o WhatsApp: DDD e número, como (34) 99999-1234.'); }
       const palavras = 'palavras' in v && lerPalavras(v.palavras);
       if (palavras?.length > MAX_PALAVRAS) return avisar(`São até ${MAX_PALAVRAS} palavras. Tire ${palavras.length - MAX_PALAVRAS} para salvar.`);
@@ -1810,11 +1998,12 @@ document.addEventListener('submit', e => {
       if (erro) return avisar(erro);
       if (palavras && palavras.join('\n') !== D.palavras?.join('\n')) { const { error } = await sb.rpc('guardar_palavras', { p_palavras: palavras }); if (error) return avisar('Os dados foram salvos, mas as palavras não. Toque em Salvar de novo.'); }
       f.setAttribute('data-limpar', ''); // a tela mostra o que ficou guardado
-      U = await quemEsta(); ouvirMensagens(); await atualizar(); avisar('Dados salvos.');
+      U = await quemEsta(); ouvirMensagens(); await atualizar(); if (f.id === 'form-completar') voltarAoEscolhido(); avisar('Dados salvos.');
     } else if (f.id === 'form-avaliar') {
-      const { error } = await sb.from('avaliacoes').insert({ profissional: f.dataset.prof, autor: U.id, nota: Number(v.nota), texto: t(v.texto) || null });
+      const nota = Number(v.nota), texto = t(v.texto) || null, prof = f.dataset.prof, muda = mudandoNota === prof; if (!nota) return avisar('Escolha a nota.');
+      const { error } = await (muda ? sb.rpc('mudar_avaliacao', { p_profissional: prof, p_nota: nota, p_texto: texto }) : sb.from('avaliacoes').insert({ profissional: prof, autor: U.id, nota, texto }));
       if (error) return avisar(traduz(error));
-      await atualizar(); avisar('Obrigado pela avaliação.');
+      f.setAttribute('data-limpar', ''); mudandoNota = null; await atualizar(); avisar(muda ? 'Avaliação mudada.' : 'Obrigado pela avaliação.');
     } else if (f.id === 'form-pub') {
       const tipo = location.hash.split('/')[1];
       if (['oferta', 'notificacao'].includes(tipo) && !PIX_LIGADO) return; // Enter no campo envia mesmo sem botão
@@ -1834,11 +2023,12 @@ document.addEventListener('submit', e => {
         if (!t(v.texto)) return avisar('Escreva uma legenda para sua publicação.');
         const video = tipo === 'video', arqs = video ? [arquivoPub].filter(Boolean) : fotosPub.map(x => (x.corte || x).f);
         if (!arqs.length) return avisar(`Escolha ${video ? 'o vídeo' : 'a foto'}.`);
-        const urls = []; // uma por vez, na ordem; a foto do celular tem MB e aparece com até 1.600 px
-        for (const a of arqs) { const m = await (video ? subirMidia(a) : subirMidia(await reduzirFoto(a, 1600).catch(() => a), '-inteira')); if (!m) { apagarFotos(urls); return; } urls.push(m.url); }
-        const { error } = await sb.from('posts').insert({ autor: U.id, texto: t(v.texto), tipo: video ? 'video' : 'foto', midia_url: urls[0], ...(urls.length > 1 && { fotos: urls }) });
-        if (error) { apagarFotos(urls); return avisar(traduz(error)); }
-        D.listas.delete('feed'); location.hash = '#feed'; await atualizar(); avisar('Publicado no feed.');
+        const jaSubiu = subidas?.arqs.length === arqs.length && arqs.every((a, i) => a === subidas.arqs[i]), urls = jaSubiu ? subidas.urls : []; // uma por vez, na ordem; a foto do celular tem MB e aparece com até 1.600 px
+        if (!jaSubiu) for (const a of arqs) { const m = await (video ? subirMidia(a) : subirMidia(await reduzirFoto(a, 1600).catch(() => a), '-inteira')); if (!m) { apagarFotos(urls); return; } urls.push(m.url); }
+        const { error } = await gravar('posts', { autor: U.id, texto: t(v.texto), tipo: video ? 'video' : 'foto', midia_url: urls[0], ...(urls.length > 1 && { fotos: urls }) });
+        subidas = error && semResposta(error) ? { arqs, urls } : null; // sem resposta, o post pode ter entrado: apagar as fotos deixaria ele quebrado
+        if (error) { if (!subidas) apagarFotos(urls); return avisar(traduz(error)); }
+        limparPub(); D.listas.delete('feed'); location.hash = '#feed'; await atualizar(); avisar('Publicado no feed.');
       }
     }
   });
@@ -1854,14 +2044,23 @@ function ouvirMensagens() {
     .subscribe();
 }
 
-window.addEventListener('hashchange', () => { render(); atualizar(); });
+window.addEventListener('hashchange', () => { render(); semRede ? umPorVez(abrirApp) : atualizar(); });
 ouvirAviso(rota => { rota === location.hash ? atualizar() : location.hash = rota; });
 render();
-(async () => {
-  U = await quemEsta(); D.sessaoLida = true;
+// Lê a conta e os dados. Se a internet não deixar, a tela diz "Sem internet", e tenta de novo pelo botão, ao trocar de tela ou quando a rede voltar.
+async function abrirApp() {
+  if (!D.sessaoLida) {
+    const demora = setTimeout(() => { if (!D.sessaoLida) { semRede = true; render(); } }, 8000); // renovar a sessão pode levar 30 s: avisa antes, e segue tentando
+    try { U = await quemEsta(); D.sessaoLida = true; }
+    catch (e) { console.warn(e.message); semRede = true; return render(); }
+    finally { clearTimeout(demora); }
+    if (semRede) { semRede = false; render(); }
+  }
   if (voltaDaSenha) location.replace(U && voltaDaSenha === 'ok' ? '#nova-senha' : '#esqueci'); // veio do link do e-mail
   ouvirMensagens();
   await atualizar();
   apagarFotos(); limparStories(); renovarAviso().catch(e => console.warn(e.message));
   if (voltaDaSenha === 'vencido') avisar('Este link venceu ou já foi usado. Peça outro.');
-})();
+}
+abrirApp();
+addEventListener('online', () => { if (semRede) umPorVez(abrirApp); });

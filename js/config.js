@@ -5,6 +5,9 @@ export const SUPABASE_URL = 'https://ymrclprbxpkukfzuohas.supabase.co';
 // Pix de planos, oferta, notificação e anúncio pela função "cobranca" (supabase/functions/cobranca). Liga só depois da conta de recebimento no
 // Mercado Pago e dos segredos da função; desligado, a tela de planos diz que a cobrança ainda não está ligada.
 export const COBRANCA_LIGADA = false;
+// Pagar o serviço pelo app (Pix ou cartão, com a parte do ServiçosJá). Ainda não existe: ligado, a tela mostra o desenho da escolha, e nada é cobrado.
+// Desligado, o orçamento aceito diz "Combinado" e que o pagamento é direto entre os dois. Só ligar quando o dinheiro passar mesmo pelo app.
+export const PAGAR_SERVICO_NO_APP = false;
 // "Esqueci a senha" (link na tela de entrar e a rota #esqueci). Liga só depois de configurar no Supabase o e-mail de envio (Authentication > Emails >
 // SMTP Settings) e o endereço de volta (URL Configuration > Redirect URLs); sem isso a pessoa pede e nada chega.
 export const SENHA_POR_EMAIL = false;

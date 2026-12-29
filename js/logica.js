@@ -22,9 +22,12 @@ export function haQuanto(iso, agora = new Date()) {
   return d.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', ...(d.getFullYear() !== agora.getFullYear() && { year: 'numeric' }) });
 }
 
+export const semAcentoNem = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim(); // sem acento nem maiúscula
+// 0 = o mesmo bairro; null = não dá para saber (bairro sem coordenada ou escrito pela pessoa em "Outro bairro").
 export function distanciaKm(bairros, a, b) {
-  const [x1, y1] = bairros[a] ?? [0, 0];
-  const [x2, y2] = bairros[b] ?? [0, 0];
+  if (semAcentoNem(a) === semAcentoNem(b)) return 0;
+  const p = Object.hasOwn(bairros, a) && bairros[a], q = Object.hasOwn(bairros, b) && bairros[b]; if (!p || !q) return null;
+  const [x1, y1] = p, [x2, y2] = q;
   return Math.round(Math.hypot(x1 - x2, y1 - y2) * 10) / 10;
 }
 
@@ -57,6 +60,10 @@ export function whatsappDe(txt) {
   const n = d.length <= 11 ? '55' + d : d;
   return /^55[1-9][0-9][0-9]{8,9}$/.test(n) ? n : null;
 }
+// Quanto esperar a resposta de um pedido ao banco, em ms: 12 s; arquivo ganha tempo pelo tamanho (50 KB por segundo, internet fraca); sair da conta, 4 s.
+// Cobrança fica sem prazo (0): desistir no meio poderia deixar um Pix criado que a pessoa não vê.
+export const prazoDe = (url, bytes = 0) => url.includes('/functions/v1/') ? 0 : url.includes('/auth/v1/logout') ? 4000 : 12000 + bytes / 50;
+
 // Bolinhas do alto do feed: uma por pessoa. Recebe do mais novo ao mais velho; dentro da pessoa sai do mais velho ao mais novo, e
 // "comeco" é o primeiro que ainda não foi visto. Quem tem story novo vem antes; depois, quem postou por último.
 export function rodaDeStories(stories, vistos) {
@@ -99,12 +106,12 @@ export function mdParaHtml(md) {
   }).join('');
 }
 
-// Quem atende a categoria: Pro na frente, depois Básico (parceira 14/12), depois do mais perto ao mais longe; empate vai para a melhor nota.
+// Quem atende a categoria: Pro na frente, depois Básico (parceira 14/12), depois do mais perto ao mais longe (sem distância conhecida, no fim); empate vai para a melhor nota.
 export function sugerir(profissionais, bairros, { categoria, bairro }) {
   return profissionais
     .filter(p => !categoria || p.cat === categoria)
     .map(p => ({ ...p, km: distanciaKm(bairros, bairro, p.bairro) }))
-    .sort((a, b) => pesoDestaque(b) - pesoDestaque(a) || a.km - b.km || b.nota - a.nota);
+    .sort((a, b) => pesoDestaque(b) - pesoDestaque(a) || (a.km ?? 999) - (b.km ?? 999) || b.nota - a.nota);
 }
 
 // Ordem do feed num lugar só (a parceira ainda decide entre curtidas e plano).
@@ -153,3 +160,30 @@ export function gradeMes(ano, mes) {
   const dias = new Date(ano, mes + 1, 0).getDate();
   return { vazios, dias };
 }
+
+// ---------- dia e hora dos serviços: sempre o relógio do aparelho ----------
+const horaLocal = d => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+// 'dia' = o dia já passou; 'hora' = é hoje, mas a hora já passou; '' = ainda vem.
+export function jaPassou(data, hora, agora = new Date()) {
+  const hoje = isoLocal(agora);
+  return data < hoje ? 'dia' : data === hoje && hora.slice(0, 5) < horaLocal(agora) ? 'hora' : '';
+}
+const porHora = (a, b) => (a.data + a.hora).localeCompare(b.data + b.hora);
+// Serviços de pé que ainda vêm, do mais cedo ao mais tarde: o de hoje de manhã, já feito, não entra.
+export const dePe = (agenda, agora = new Date()) => agenda.filter(a => !a.cancelado_em && !jaPassou(a.data, a.hora, agora)).sort(porHora);
+// O que já está marcado no mesmo dia e hora; "menos" é o serviço que está sendo mudado.
+export const naMesmaHora = (agenda, data, hora, menos) => agenda.filter(a => !a.cancelado_em && a.id !== menos && a.data === data && a.hora.slice(0, 5) === hora.slice(0, 5));
+// A hora que o formulário sugere: a de sempre ou, se ela já passou ou está ocupada, a próxima hora cheia livre do dia.
+export const horaLivre = (agenda, data, hora, agora = new Date()) => [hora, ...Array.from({ length: 23 - parseInt(hora) }, (_, i) => `${String(parseInt(hora) + 1 + i).padStart(2, '0')}:00`)]
+  .find(h => jaPassou(data, h, agora) !== 'hora' && !naMesmaHora(agenda, data, h).length) ?? '23:59';
+// O dia de uma mensagem: "Hoje", "Ontem", "23 de dezembro" e, em outro ano, com o ano. curto: "23 de dez.", para a lista.
+export function diaDaConversa(iso, agora = new Date(), curto = false) {
+  const d = new Date(iso), dia = isoLocal(d);
+  if (dia >= isoLocal(agora)) return 'Hoje'; // vale também para o relógio do celular atrasado
+  if (dia === isoLocal(new Date(agora.getFullYear(), agora.getMonth(), agora.getDate() - 1))) return 'Ontem';
+  return d.toLocaleDateString('pt-BR', { day: 'numeric', month: curto ? 'short' : 'long', ...(d.getFullYear() !== agora.getFullYear() && { year: 'numeric' }) });
+}
+
+// O maior valor que cabe nas colunas de dinheiro do banco, numeric(10,2).
+export const VALOR_MAX = 99999999.99;
+export const VALOR_DEMAIS = 'O valor vai até R$ 99.999.999,99. Confira se não sobrou número.';

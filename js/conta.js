@@ -1,13 +1,21 @@
 // Conta de verdade (Supabase Auth + tabela perfis) e o cliente do banco usado pelo app inteiro.
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_CHAVE } from './config.js';
-import { planoVale, lerReais } from './logica.js';
+import { planoVale, prazoDe, VALOR_DEMAIS, lerReais } from './logica.js';
 
 // O link do e-mail de senha volta com os dados depois do #; lido aqui, antes de o cliente do Supabase usar e limpar o endereço.
 const volta = new URLSearchParams(location.hash.slice(1));
 export const voltaDaSenha = volta.get('type') === 'recovery' ? 'ok' : volta.get('error_code') || volta.get('error') ? 'vencido' : '';
 
-export const sb = createClient(SUPABASE_URL, SUPABASE_CHAVE);
+// Pedido sem resposta desiste: sem isso, um sinal parado prendia todos os botões (um envio por vez).
+// O nome AbortError faz a biblioteca do Supabase não repetir a espera mais 3 vezes.
+const tamanho = c => c instanceof Blob ? c.size : c instanceof FormData ? [...c.values()].reduce((n, v) => n + (v.size || 0), 0) : 0;
+function comPrazo(url, op = {}) {
+  const prazo = prazoDe(String(url?.url ?? url), tamanho(op.body)); if (!prazo || op.signal) return fetch(url, op);
+  const corte = new AbortController(), t = setTimeout(() => corte.abort(new DOMException('sem resposta a tempo', 'AbortError')), prazo);
+  return fetch(url, { ...op, signal: corte.signal }).finally(() => clearTimeout(t));
+}
+export const sb = createClient(SUPABASE_URL, SUPABASE_CHAVE, { global: { fetch: comPrazo } });
 
 // Mensagens do Supabase (em inglês) para a pessoa entender o que fazer.
 export function traduz(err) {
@@ -20,6 +28,12 @@ export function traduz(err) {
   if (m.includes('password') && (m.includes('6') || m.includes('short') || m.includes('weak'))) return 'A senha precisa ter pelo menos 6 caracteres.';
   if (m.includes('invalid') && m.includes('email')) return 'Confira o e-mail: parece que tem algo errado.';
   if (m.includes('rate limit') || m.includes('too many')) return 'Muitas tentativas. Espere um minuto e tente de novo.';
+  if (m.includes('sem resposta') || m.includes('abort')) return 'A internet não respondeu. Confira a conexão e tente de novo.';
+  if (m.includes('só de profissional')) return 'Sua conta está em "Quero contratar". Em Perfil, toque em "Sou profissional" e mande de novo.'; // o modo mudou em outro aparelho
+  if (m.includes('orcamento ja na agenda')) return 'Este serviço já está na agenda. Para desistir, desmarque por lá.';
+  if (m.includes('orcamento')) return 'Este orçamento não vale mais. Combinem outro na conversa.';
+  if (m.includes('field overflow')) return VALOR_DEMAIS; // orçamento antigo, mandado antes de o app ter um máximo
+  if (m.includes('violates check')) return 'Algum campo não foi aceito. Confira o que você escreveu.';
   if (m.includes('row-level security') || m.includes('violates')) return 'Você não tem permissão para isso.';
   if (m.includes('fetch') || m.includes('network')) return 'Sem internet agora. Confira a conexão e tente de novo.';
   return 'Não deu certo agora. Tente de novo em instantes.';
@@ -37,11 +51,14 @@ export async function lerPerfis(filtro = q => q) {
 }
 
 // Pessoa já logada neste aparelho (a sessão fica guardada pelo próprio Supabase). null = ninguém.
+// Não deu para saber (internet ruim): lança o erro. Quem chama nunca pode ler isso como "sem conta" ou "sem cadastro".
 export async function quemEsta() {
-  const { data } = await sb.auth.getSession();
+  const { data, error: naoRenovou } = await sb.auth.getSession();
+  if (naoRenovou?.name === 'AuthRetryableFetchError') throw naoRenovou; // a sessão venceu e a rede não deixou renovar
   const u = data.session?.user; if (!u) return null;
   const { data: p, error } = await lerPerfis(q => q.eq('id', u.id).maybeSingle());
-  if (error || !p) return { semPerfil: true, id: u.id, email: u.email };
+  if (error) throw error;
+  if (!p) return { semPerfil: true, id: u.id, email: u.email };
   return { ...p, plano: planoVale(p), email: u.email }; // plano vencido conta como Grátis
 }
 
@@ -56,12 +73,14 @@ const camposPerfil = d => {
     ...(bancoFase2 && d.whatsapp !== undefined && { whatsapp: d.whatsapp || null }) };
 };
 
+// A internet caiu entre o login e o perfil: tentar de novo continua de onde parou, em vez de dizer que o e-mail já tem conta.
 export async function criarConta(d) {
-  let { data, error } = await sb.auth.signUp({ email: d.email, password: d.senha });
+  const { data: { session } } = await sb.auth.getSession(), meia = session?.user.email === d.email.toLowerCase();
+  const { data, error } = meia ? { data: { session, user: session.user } } : await sb.auth.signUp({ email: d.email, password: d.senha });
   if (error) return { erro: traduz(error) };
   if (!data.session) return { erro: 'Conta criada. Abra o e-mail que mandamos para confirmar e depois entre.' };
   const r = await sb.from('perfis').insert({ id: data.user.id, ...camposPerfil(d) });
-  if (r.error) return { erro: traduz(r.error) };
+  if (r.error && r.error.code !== '23505') return { erro: traduz(r.error) }; // 23505: o perfil já tinha chegado ao banco
   return { usuario: await quemEsta() };
 }
 
@@ -82,7 +101,8 @@ export async function salvarPerfil(id, d) {
   return error ? traduz(error) : null;
 }
 
-export async function sair() { await sb.auth.signOut(); }
+// 'local': a sessão sai do aparelho antes de o servidor ser avisado, com ou sem internet.
+export const sair = () => sb.auth.signOut({ scope: 'local' });
 
 // Esqueci a senha: o e-mail é do próprio Supabase, e o link volta para esta página (o endereço tem de estar liberado lá,
 // em Authentication > URL Configuration > Redirect URLs).
@@ -108,7 +128,7 @@ export async function apagarConta(id) {
     }
     await passo(sb.rpc('apagar_minha_conta'));
   } catch (e) { console.warn(e.message); return 'A conta ainda não foi apagada por completo. Confira a internet e toque de novo em Apagar minha conta.'; }
-  await sb.auth.signOut({ scope: 'local' });
+  await sair();
   return null;
 }
 
